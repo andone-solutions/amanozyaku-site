@@ -8,7 +8,7 @@ DST="$(dirname "$0")/notes"
 mkdir -p "$DST"
 for f in "$SRC"/*; do
   case "$(basename "$f")" in
-    index.html) ;;
+    index.html|README.md) ;;
     *) cp "$f" "$DST/" ;;
   esac
 done

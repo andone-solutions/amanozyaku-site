@@ -7,4 +7,5 @@ GitHub Pages for the Amanozyaku Android app.
 - `/notes/` — orbital mechanics notes
 
 `notes/` is a copy. Edit the source in the app repo (`docs/orbit-mechanics/`) and run `./sync-notes.sh [path-to-source]` to update it.
+See `docs/orbit-mechanics/README.md` in the app repo for the full update checklist.
 The privacy policy's source is `docs/privacy-policy.md` in the app repo; keep both in sync.

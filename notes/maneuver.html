@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>マヌーバと打ち上げ — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">05 · Maneuvers &amp; Launch</p>
+  <h1>マヌーバと打ち上げ</h1>
+  <p class="lede">軌道を変える手段は、瞬間的な噴射（Δv）だけです。この章では、噴射の向きを表す座標系、ワンタップで置ける 2 つの計画（ホーマン遷移と円化）、地上から軌道へ上がる打ち上げのモデルを説明します。</p>
+  <div class="src"><code>core/src/sim.rs (pnr_basis, plan_hohmann, plan_circularize)</code><code>core/src/launch.rs</code><code>app/…/ui/DesignPanels.kt (solveAz)</code></div>
+</header>
+
+<h2 id="pnr">噴射の向き：PNR 座標</h2>
+<p>ノードの Δv は、慣性系の \(xyz\) ではなく、衛星から見た 3 方向で指定します（<code>sim::pnr_basis</code>）。</p>
+<div class="eq">\[ \hat{\mathbf p} = \frac{\mathbf v}{|\mathbf v|}\ (\text{順行}),\qquad \hat{\mathbf n} = \frac{\mathbf r\times\mathbf v}{|\mathbf r\times\mathbf v|}\ (\text{軌道面の法線}),\qquad \hat{\mathbf r} = \hat{\mathbf p}\times\hat{\mathbf n}\ (\text{外向き}) \]</div>
+<div class="eq">\[ \Delta\mathbf v_\text{ECI} = \Delta v_p\,\hat{\mathbf p} + \Delta v_n\,\hat{\mathbf n} + \Delta v_r\,\hat{\mathbf r} \]</div>
+<p>マヌーバ画面の 3 本のスライダーが、それぞれ \(\Delta v_p, \Delta v_n, \Delta v_r\) に対応します。</p>
+<ul>
+  <li><strong>順行（prograde）</strong> は速度の向きに加速します。反対側の軌道の高さが上がります。</li>
+  <li><strong>法線（normal）</strong> は軌道面を傾けます。</li>
+  <li><strong>外向き（radial-out）</strong> は軌道を回転させます。近地点の位置がずれます。</li>
+</ul>
+<p>\(\hat{\mathbf r}\) は速度に直交する向きとして定義しているので、地心から外へ向かう方向と完全に一致するのは、円軌道か、近地点・遠地点にいるときだけです。噴射の「コスト」は向きによらず \(|\Delta\mathbf v|\) で、ミッションの Δv 予算はこの合計（<code>dv_used</code>）と比べます。</p>
+
+<h2 id="hohmann">ホーマン遷移</h2>
+<p>半径 \(r_1\) の円軌道から \(r_2\) の円軌道へ移るとき、2 回の順行噴射で済ませる最も省エネな方法です（\(r_2/r_1 &lt; 11.94\) の範囲で）。遷移軌道は、近地点 \(r_1\)、遠地点 \(r_2\) の楕円です。</p>
+<div class="eq">\[ a_t = \frac{r_1 + r_2}{2},\quad \Delta v_1 = \sqrt{\mu\!\left(\frac2{r_1} - \frac1{a_t}\right)} - \sqrt{\frac{\mu}{r_1}},\quad \Delta v_2 = \sqrt{\frac{\mu}{r_2}} - \sqrt{\mu\!\left(\frac2{r_2} - \frac1{a_t}\right)},\quad t_H = \pi\sqrt{\frac{a_t^3}{\mu}} \]</div>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 640 330" width="640" role="img" aria-label="ホーマン遷移の図">
+  <defs><marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="fill-brn"/></marker></defs>
+  <circle cx="390" cy="165" r="150" class="mut" stroke-dasharray="5 5"/>
+  <circle cx="390" cy="165" r="52" class="acc" stroke-width="2"/>
+  <path d="M 442 165 A 101 87.4 0 0 0 240 165" class="brn" stroke-width="2.2" stroke-dasharray="7 4"/>
+  <circle cx="390" cy="165" r="18" class="fill-panel ink"/>
+  <circle cx="442" cy="165" r="5" class="fill-brn"/>
+  <line x1="442" y1="165" x2="442" y2="120" class="brn" stroke-width="2.2" marker-end="url(#m1)"/>
+  <text x="450" y="132" font-size="13" class="b">Δv₁（近地点）</text>
+  <circle cx="240" cy="165" r="5" class="fill-brn"/>
+  <line x1="240" y1="165" x2="240" y2="212" class="brn" stroke-width="2.2" marker-end="url(#m1)"/>
+  <text x="114" y="228" font-size="13" class="b">Δv₂（遠地点）</text>
+  <text x="456" y="208" font-size="12.5" class="a">r₁（LEO 300 km）</text>
+  <text x="520" y="40" font-size="12.5" class="m">r₂（GEO）</text>
+  <text x="300" y="60" font-size="12.5" class="b">遷移軌道 t<tspan font-size="10" dy="3">H</tspan><tspan dy="-3"> = 5.28 時間</tspan></text>
+</svg>
+</div>
+<figcaption>模式図（縮尺は合わせていません）。半周したところで 2 回目の噴射をして円にします。</figcaption>
+</figure>
+
+<p>高度 300 km から静止軌道（\(r_2 = 42\,164\) km）へ移る場合の値は次のとおりです。静止軌道ミッションの表示「理想値 ≈ 3.89 km/s」はこの合計です。</p>
+<div class="tbl"><table>
+<thead><tr><th>量</th><th class="num">値</th></tr></thead>
+<tbody>
+<tr><td>\(\Delta v_1\)</td><td class="num">2.426 km/s</td></tr>
+<tr><td>\(\Delta v_2\)</td><td class="num">1.467 km/s</td></tr>
+<tr><td>合計</td><td class="num">3.893 km/s</td></tr>
+<tr><td>遷移時間 \(t_H\)</td><td class="num">5.28 時間</td></tr>
+</tbody></table></div>
+
+<h3>実装 Sim::plan_hohmann(id, alt, delay)</h3>
+<ol>
+  <li><code>state_after_nodes</code> で、すでに置いたノードをすべて実行した後の状態を求めます。新しい計画はその後に追加されます。</li>
+  <li>そこから <code>delay</code> 秒後（最低 10 秒）を 1 回目の噴射の時刻 \(t_1\) とし、二体で伝播して状態 \(\mathbf s_1\) を得ます。</li>
+  <li>\(r_1 = |\mathbf r_1|\)（現在の半径）、\(r_2 = R_\oplus + \text{alt}\) として、遷移軌道の出発速度 \(v_\text{dep} = \sqrt{\mu(2/r_1 - 1/a_t)}\) を求めます。</li>
+  <li>噴射後の速度は、<strong>大きさが \(v_\text{dep}\) で、向きが水平（動径に垂直、軌道面内）</strong>になるようにします。水平方向の単位ベクトルは \(\widehat{(\mathbf r\times\mathbf v)\times\mathbf r}\) です。必要な \(\Delta\mathbf v\) を PNR の \(p\) 成分と \(r\) 成分に分けてノードにします。元の軌道が完全な円でなくても、噴射した点が遷移軌道の近地点（または遠地点）になります。</li>
+  <li>2 回目のノードは \(t_1 + t_H\) に置き、純粋な順行噴射 \(\Delta v_2 = \sqrt{\mu/r_2} - \sqrt{\mu(2/r_2 - 1/a_t)}\) とします。</li>
+</ol>
+<p>\(r_2 &lt; r_1\)（高度を下げる）の場合も同じ式で計算でき、\(\Delta v\) が負（逆噴射）になります。テスト <code>plan_helpers</code> と <code>hohmann_via_nodes</code> では、300 km から GEO へ移ったあと a = 42 164 ± 1 km、e &lt; 10⁻⁴ になることを確かめています。</p>
+
+<h2 id="circ">円化 Sim::plan_circularize(id, at_apo)</h2>
+<ol>
+  <li>既存のノードを実行した後の状態から軌道要素を求めます。開いた軌道では計画しません。</li>
+  <li>次の遠地点（\(\nu=\pi\)）または近地点（\(\nu=0\)）までの時間を <code>time_between</code> で求めます。30 秒より近ければ、その次の回にします（1 周期を足す）。</li>
+  <li>その時刻の状態で、速度を水平・大きさ \(\sqrt{\mu/r}\) にする \(\Delta\mathbf v\) を求め、\(p\) 成分と \(r\) 成分のノードにします。</li>
+</ol>
+<p>遠地点・近地点では速度がもともと水平なので、実際には \(r\) 成分はほぼ 0 になり、順行（遠地点）か逆行（近地点）の噴射になります。テストでは、a = 12 000 km、e = 0.3 の軌道を遠地点で円化すると a = 15 600 ± 1 km、e &lt; 10⁻⁶ になることを確かめています。</p>
+
+<h2 id="launch">打ち上げのモデル</h2>
+<p>打ち上げは、推力や空気力を積分するロケットのシミュレーションではありません。<strong>見た目のための上昇経路</strong>と、<strong>軌道投入時の状態</strong>を、幾何的に決めています（<code>launch::plan</code>）。入力は、発射場の緯度 \(\varphi\)・経度 \(\lambda\)、方位角 Az（北から時計回り）、目標の近地点高度 \(h_p\)・遠地点高度 \(h_a\)、発射時刻 \(t_0\) です。</p>
+<h3>上昇経路</h3>
+<p>発射場の上向き \(\hat{\mathbf u}\)、東 \(\hat{\mathbf e} = (-\sin\lambda, \cos\lambda, 0)\)、北 \(\hat{\mathbf n} = \hat{\mathbf u}\times\hat{\mathbf e}\) から、地表での進行方向 \(\hat{\mathbf d} = \hat{\mathbf n}\cos\mathrm{Az} + \hat{\mathbf e}\sin\mathrm{Az}\) を作ります。進行度 \(s\in[0,1]\) に対して、次のように位置を決めます。</p>
+<div class="eq">\[\begin{aligned}
+h(s) &= h_p\bigl(1 - (1-s)^{2.2}\bigr) &&\text{高度：最初に急上昇し、最後は水平に}\\
+\theta(s) &= \Theta\,s^2,\quad \Theta = \min\!\left(\frac{900 + 2.2\min(h_p, 800)}{R_\oplus},\ 0.5\right) &&\text{ダウンレンジ角}\\
+\mathbf r_\text{ECEF}(s) &= (R_\oplus + h)\,(\hat{\mathbf u}\cos\theta + \hat{\mathbf d}\sin\theta)\\
+t(s) &= t_0 + 540\,s,\qquad \mathbf r_\text{ECI} = R_z\bigl(\theta_\text{GMST}(t)\bigr)\,\mathbf r_\text{ECEF}
+\end{aligned}\]</div>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 620 300" width="620" role="img" aria-label="上昇経路の高度とダウンレンジ">
+  <g class="grid"><line x1="60" y1="260" x2="560" y2="260"/><line x1="60" y1="150" x2="560" y2="150"/><line x1="60" y1="40" x2="560" y2="40"/></g>
+  <g font-size="11.5" class="mono" text-anchor="end"><text x="54" y="264" class="m">0</text><text x="54" y="154" class="m">200</text><text x="54" y="44" class="m">400</text></g>
+  <g font-size="11.5" class="mono" text-anchor="middle"><text x="60" y="280" class="m">0</text><text x="200.4" y="280" class="m">500</text><text x="340.9" y="280" class="m">1000</text><text x="481.3" y="280" class="m">1500</text></g>
+  <text x="310" y="297" font-size="12" text-anchor="middle" class="m">ダウンレンジ [km]（高度 [km] は縦に約 4 倍誇張）</text>
+  <polyline class="acc" stroke-width="2.4" points="60.0,260.0 60.3,248.1 61.2,236.5 62.8,225.3 65.0,214.5 67.8,204.0 71.2,193.9 75.3,184.1 80.0,174.7 85.3,165.6 91.2,156.8 97.8,148.4 105.0,140.4 112.8,132.7 121.2,125.3 130.3,118.2 140.0,111.5 150.3,105.1 161.2,99.1 172.8,93.3 185.0,87.9 197.8,82.8 211.3,78.0 225.3,73.5 240.0,69.3 255.3,65.4 271.2,61.8 287.8,58.6 305.0,55.6 322.8,52.9 341.2,50.4 360.3,48.3 380.0,46.4 400.3,44.8 421.2,43.4 442.8,42.3 465.0,41.4 487.8,40.7 511.2,40.3 535.3,40.1 560.0,40.0"/>
+  <circle cx="560" cy="40" r="5" class="fill-brn"/><text x="552" y="28" font-size="12.5" text-anchor="end" class="b">軌道投入（t = 540 s）</text>
+  <circle cx="60" cy="260" r="4" class="fill-ink"/><text x="70" y="252" font-size="12.5">発射</text>
+</svg>
+</div>
+<figcaption>\(h_p\) = 400 km のときの上昇経路。ダウンレンジ距離は \(\Theta R_\oplus\) = 1780 km です。\(s\) を 40 等分した点を結んでいます。</figcaption>
+</figure>
+
+<h3>軌道投入時の状態</h3>
+<ol>
+  <li>投入点 \(s=1\) と、その直前 \(s = 1 - 10^{-4}\) の ECI 位置の差分から、進行方向を求めます。2 点の時刻が違うので、この差分には<strong>地球の自転による東向きの速度</strong>が含まれます。</li>
+  <li>その向きから動径成分を取り除いて、水平にします。</li>
+  <li>速度の大きさは、近地点 \(r_p = R_\oplus + h_p\)、遠地点 \(r_a = R_\oplus + \max(h_a, h_p)\) の軌道の近地点速度 \(v_p = \sqrt{\mu(2/r_p - 1/a)}\) です（慣性系の値）。</li>
+  <li>位置は \(r_p\,\hat{\mathbf r}\)。投入点が近地点になります。</li>
+</ol>
+<p>Kotlin 側は、カウントダウン（1 倍速）のあとに 160 点の経路を受け取り、ロケットを 40 倍速で動かします。投入の時刻 \(t_\text{ins}\) を過ぎたら、投入時の状態で Kepler モードの衛星を追加します（<code>finishLaunch</code>）。</p>
+<div class="approx"><span class="tag">近似</span>
+<p>打ち上げに使った Δv は <code>dv_used</code> に含めません。速度の大きさは慣性系で固定なので、地球の自転は軌道面の向き（傾斜角）にだけ影響し、必要な速度の節約にはなりません。実際には、東向きに打つと赤道で最大 465 m/s 得をします。</p>
+</div>
+
+<h3 id="azimuth">方位角と傾斜角</h3>
+<p>自転のない球面上では、緯度 \(\varphi\) から方位角 Az で打ち上げたときの傾斜角 \(i\) は、球面三角法から次のように決まります。</p>
+<div class="eq">\[ \cos i = \cos\varphi\,\sin\mathrm{Az} \]</div>
+<p>\(|\sin\mathrm{Az}|\le1\) なので \(i \ge \varphi\) です。<strong>発射場の緯度より小さい傾斜角には、直接打ち上げられません。</strong> はじめての打ち上げミッションの説明文「緯度 51.6° 以下ならOK」はこのことです。</p>
+<p>打ち上げ設計画面の「ISS 51.6°」「極軌道」「太陽同期」ボタンは、<code>solveAz</code> で方位角を求めます。</p>
+<ol>
+  <li>初期値を \(\mathrm{Az}_0 = \arcsin(\cos i/\cos\varphi)\) とします。逆行軌道（\(i &gt; 90^\circ\)）では \(180^\circ - \mathrm{Az}_0\) とします。\(|\cos i/\cos\varphi| &gt; 1\) なら、到達できない旨のトーストを出して終わります。</li>
+  <li>実際の上昇モデル（<code>launchPlan</code> を 16 点で呼ぶ）で投入時の傾斜角を求め、目標との差 \(f\) を計算します。</li>
+  <li>±0.5° の中心差分で傾き \(f'\) を求め、ニュートン法 \(\mathrm{Az} \leftarrow \mathrm{Az} - f/f'\) で更新します。\(|f| &lt; 0.01^\circ\) になるか、5 回で終わります。</li>
+</ol>
+<p>2 段目で補正が必要になるのは、投入時の速度に自転の東向き成分（\(465\cos\varphi\) m/s）が混ざって、向きがずれるからです。投入直前の対地速度は約 \(2\Theta R_\oplus/540\) ≈ 6.6 km/s です。たとえば種子島（30.4°N）から高度 400 km で ISS の傾斜角 51.64° を狙う場合、球面三角法の解は Az = 46.0° です。しかしその方位角では、傾斜角が 50.7° にしかなりません。ニュートン法で補正すると Az = 44.7° になり、補正量は約 1.3° です（同じ式を Python で再現して計算した値）。</p>
+<div class="tbl"><table>
+<thead><tr><th>発射場</th><th class="num">緯度</th><th class="num">経度</th><th>直接投入できる最小の傾斜角</th></tr></thead>
+<tbody>
+<tr><td>種子島</td><td class="num">30.40°</td><td class="num">130.97°</td><td>30.4°</td></tr>
+<tr><td>内之浦</td><td class="num">31.25°</td><td class="num">131.08°</td><td>31.3°</td></tr>
+<tr><td>ケネディ</td><td class="num">28.57°</td><td class="num">−80.65°</td><td>28.6°</td></tr>
+<tr><td>ヴァンデンバーグ</td><td class="num">34.74°</td><td class="num">−120.57°</td><td>34.7°</td></tr>
+<tr><td>クールー</td><td class="num">5.24°</td><td class="num">−52.77°</td><td>5.2°</td></tr>
+<tr><td>バイコヌール</td><td class="num">45.92°</td><td class="num">63.34°</td><td>45.9°</td></tr>
+<tr><td>プレセツク</td><td class="num">62.93°</td><td class="num">40.57°</td><td>62.9°（ISS 軌道には届かない）</td></tr>
+<tr><td>酒泉</td><td class="num">40.96°</td><td class="num">100.29°</td><td>41.0°</td></tr>
+<tr><td>文昌</td><td class="num">19.61°</td><td class="num">110.95°</td><td>19.6°</td></tr>
+<tr><td>スリーハリコタ</td><td class="num">13.72°</td><td class="num">80.23°</td><td>13.7°</td></tr>
+<tr><td>マヒア</td><td class="num">−39.26°</td><td class="num">177.86°</td><td>39.3°</td></tr>
+</tbody></table></div>
+<p>テスト <code>launch_from_tanegashima</code> では、種子島から方位角 100° で打ち上げると、傾斜角が発射場の緯度以上・40° 未満、近地点が目標 ± 5 km になることを確かめています。<code>polar_launch</code> では、ヴァンデンバーグから真南（180°）に打ち上げると、傾斜角が 90° ± 5° になることを確かめています。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

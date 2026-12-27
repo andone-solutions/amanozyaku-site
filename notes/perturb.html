@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>摂動と数値積分・SGP4 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">03 · Perturbations &amp; Integration</p>
+  <h1>摂動と数値積分・SGP4</h1>
+  <p class="lede">現実の軌道は少しずつずれていきます。原因は、地球の扁平・月や太陽の引力・大気の抵抗です。Numeric モードでは、これらの加速度を足し合わせ、適応刻みのルンゲ＝クッタ法で積分します。実在の衛星は TLE を SGP4 で伝播します。</p>
+  <div class="src"><code>core/src/numeric.rs</code><code>core/src/sim.rs (Tle, Prop::Sgp4)</code><code>app/…/sim/Catalog.kt</code></div>
+</header>
+
+<h2 id="force">力のモデル</h2>
+<p><code>numeric::ForceModel</code> は、ビットフラグ <code>flags</code> と弾道係数 <code>ballistic</code> を持ちます。<code>numeric::accel(t, s, fm)</code> は、中心重力に、有効なフラグの摂動加速度を足して返します。単位は km/s² です。</p>
+<div class="tbl"><table>
+<thead><tr><th>フラグ</th><th class="num">値</th><th>内容</th></tr></thead>
+<tbody>
+<tr><td><code>F_J2</code></td><td class="num">1</td><td>地球の扁平（J2 項）</td></tr>
+<tr><td><code>F_MOON</code></td><td class="num">2</td><td>月の引力（第三体）</td></tr>
+<tr><td><code>F_SUN</code></td><td class="num">4</td><td>太陽の引力（第三体）</td></tr>
+<tr><td><code>F_DRAG</code></td><td class="num">8</td><td>大気抵抗（指数大気）。有効にすると、落下判定の高度が 80 km になる</td></tr>
+</tbody></table></div>
+
+<h3 id="j2">J2（地球の扁平）</h3>
+<p>地球は赤道が膨らんでいるので、重力ポテンシャルに \(-\frac{\mu}{r}J_2\left(\frac{R_\oplus}{r}\right)^2 P_2(\sin\varphi)\) の項が加わります。これを微分すると、次の加速度になります。</p>
+<div class="eq">\[ \mathbf a_{J2} = -\frac{3}{2}\frac{J_2\,\mu\,R_\oplus^2}{r^5}\begin{pmatrix} x\,(1 - 5z^2/r^2)\\ y\,(1 - 5z^2/r^2)\\ z\,(3 - 5z^2/r^2)\end{pmatrix} \]</div>
+<p>J2 の主な効果は、軌道面がゆっくり回ること（昇交点の歳差）です。</p>
+<div class="eq">\[ \dot\Omega = -\frac{3}{2}\,n\,J_2\left(\frac{R_\oplus}{p}\right)^2\cos i \]</div>
+<p>順行の軌道（\(i&lt;90^\circ\)）では軌道面が西へ、逆行の軌道では東へ回ります。傾斜角 98.2°・高度 700 km の場合、\(\dot\Omega\) は約 +0.987°/日です。これは、地球が太陽のまわりを回る速さ（360°/365.24 日 = 0.9856°/日）とほぼ同じです。この軌道では軌道面と太陽の向きの関係が 1 年中変わらないので、<strong>太陽同期軌道</strong>と呼ばれます。打ち上げ設計の「太陽同期」ボタンが高度 700 km・傾斜角 98.2° に設定するのはこのためです。テスト <code>j2_regresses_node</code> では、高度 700 km・傾斜角 98.2° の軌道を 1 日積分し、Ω が 0.8〜1.2° 進むことを確かめています。</p>
+
+<h3 id="third">月と太陽（第三体）</h3>
+<p>ECI の原点は地球の中心で、地球自身も月や太陽に引かれて加速しています。そのため衛星にはたらく正味の摂動は、衛星への引力から地球への引力（間接項）を引いた差になります（<code>numeric::third_body</code>）。</p>
+<div class="eq">\[ \mathbf a_3 = \mu_b\left(\frac{\mathbf r_b - \mathbf r}{|\mathbf r_b - \mathbf r|^3} - \frac{\mathbf r_b}{|\mathbf r_b|^3}\right) \]</div>
+<p>\(\mathbf r_b\) は 01 章の <code>moon_pos</code> と <code>sun_pos</code> で毎回求めます。月フライバイのミッションでは、月に近づくと第 1 項が大きくなり、軌道が大きく曲がります。</p>
+
+<h3 id="drag">大気抵抗</h3>
+<p>大気密度 \(\rho(h)\) は、Vallado の表 8-4 にある区分的な指数大気モデルで求めます（<code>numeric::density</code>）。高度 \(h\) 以下で最も近い基準高度 \(h_0\) の行を選び、次の式で計算します。</p>
+<div class="eq">\[ \rho(h) = \rho_0 \exp\!\left(-\frac{h - h_0}{H}\right) \]</div>
+<p>\(H\) はスケールハイトです。表は 0〜1000 km の 28 行で、1000 km より上は最後の行を延長し、1500 km より上は 0 にします。</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 620 350" width="620" role="img" aria-label="大気密度の高度分布">
+  <g class="grid" stroke-width="1">
+    <line x1="60" y1="37.5" x2="580" y2="37.5"/><line x1="60" y1="90" x2="580" y2="90"/><line x1="60" y1="142.5" x2="580" y2="142.5"/>
+    <line x1="60" y1="195" x2="580" y2="195"/><line x1="60" y1="247.5" x2="580" y2="247.5"/><line x1="60" y1="300" x2="580" y2="300"/>
+  </g>
+  <g font-size="11.5" class="mono" text-anchor="end">
+    <text x="54" y="41" class="m">10⁰</text><text x="54" y="94" class="m">10⁻³</text><text x="54" y="146" class="m">10⁻⁶</text>
+    <text x="54" y="199" class="m">10⁻⁹</text><text x="54" y="251" class="m">10⁻¹²</text><text x="54" y="304" class="m">10⁻¹⁵</text>
+  </g>
+  <g font-size="11.5" class="mono" text-anchor="middle">
+    <text x="60" y="320" class="m">0</text><text x="164" y="320" class="m">200</text><text x="268" y="320" class="m">400</text>
+    <text x="372" y="320" class="m">600</text><text x="476" y="320" class="m">800</text><text x="580" y="320" class="m">1000</text>
+  </g>
+  <text x="320" y="342" font-size="12" text-anchor="middle" class="m">高度 [km]</text>
+  <text x="14" y="170" font-size="12" class="m" transform="rotate(-90 14 170)" text-anchor="middle">ρ [kg/m³]</text>
+  <line x1="101.6" y1="20" x2="101.6" y2="300" class="brn" stroke-dasharray="4 4"/>
+  <text x="108" y="30" font-size="12" class="b">80 km 再突入</text>
+  <line x1="268" y1="20" x2="268" y2="300" class="mut" stroke-dasharray="4 4"/>
+  <text x="274" y="30" font-size="12" class="m">ISS 付近</text>
+  <polyline class="acc" stroke-width="2.2" points="60.0,36.0 62.6,41.2 65.2,46.4 67.8,51.7 70.4,56.9 73.0,62.2 75.6,68.1 78.2,73.8 80.8,79.5 83.4,84.5 86.0,89.6 88.6,94.1 91.2,98.6 93.8,103.6 96.4,108.5 99.0,114.3 101.6,120.1 104.2,126.7 106.8,133.2 109.4,140.3 112.0,147.3 114.6,153.8 117.2,160.3 119.8,165.5 122.4,170.7 125.0,174.7 127.6,178.7 130.2,181.8 132.8,184.8 135.4,187.1 138.0,189.5 140.6,191.2 143.2,192.8 145.8,194.5 148.4,196.2 151.0,197.9 153.6,199.6 156.2,200.9 158.8,202.1 161.4,203.4 164.0,204.7 166.6,205.7 169.2,206.8 171.8,207.8 174.4,208.8 177.0,209.8 179.6,210.8 182.2,211.9 184.8,212.9 187.4,213.9 190.0,214.9 192.6,215.8 195.2,216.6 197.8,217.4 200.4,218.3 203.0,219.1 205.6,220.0 208.2,220.8 210.8,221.6 213.4,222.5 216.0,223.3 218.6,224.0 221.2,224.7 223.8,225.4 226.4,226.1 229.0,226.8 231.6,227.5 234.2,228.2 236.8,229.0 239.4,229.7 242.0,230.4 244.6,231.1 247.2,231.8 249.8,232.5 252.4,233.2 255.0,233.9 257.6,234.7 260.2,235.4 262.8,236.1 265.4,236.8 268.0,237.5 270.6,238.2 273.2,238.8 275.8,239.5 278.4,240.1 281.0,240.8 283.6,241.4 286.2,242.1 288.8,242.7 291.4,243.4 294.0,244.0 296.6,244.6 299.2,245.2 301.8,245.9 304.4,246.5 307.0,247.1 309.6,247.7 312.2,248.4 314.8,249.0 317.4,249.6 320.0,250.2 322.6,250.8 325.2,251.4 327.8,252.0 330.4,252.6 333.0,253.2 335.6,253.8 338.2,254.4 340.8,255.0 343.4,255.6 346.0,256.2 348.6,256.8 351.2,257.4 353.8,258.0 356.4,258.6 359.0,259.2 361.6,259.8 364.2,260.4 366.8,261.0 369.4,261.6 372.0,262.2 374.6,262.7 377.2,263.2 379.8,263.7 382.4,264.3 385.0,264.8 387.6,265.3 390.2,265.9 392.8,266.4 395.4,266.9 398.0,267.4 400.6,268.0 403.2,268.5 405.8,269.0 408.4,269.6 411.0,270.1 413.6,270.6 416.2,271.1 418.8,271.7 421.4,272.2 424.0,272.7 426.6,273.2 429.2,273.6 431.8,274.0 434.4,274.4 437.0,274.9 439.6,275.3 442.2,275.7 444.8,276.2 447.4,276.6 450.0,277.0 452.6,277.4 455.2,277.9 457.8,278.3 460.4,278.7 463.0,279.2 465.6,279.6 468.2,280.0 470.8,280.4 473.4,280.9 476.0,281.3 478.6,281.6 481.2,281.9 483.8,282.2 486.4,282.5 489.0,282.8 491.6,283.1 494.2,283.4 496.8,283.7 499.4,284.1 502.0,284.4 504.6,284.7 507.2,285.0 509.8,285.3 512.4,285.6 515.0,285.9 517.6,286.2 520.2,286.5 522.8,286.8 525.4,287.1 528.0,287.4 530.6,287.6 533.2,287.8 535.8,288.0 538.4,288.2 541.0,288.5 543.6,288.7 546.2,288.9 548.8,289.1 551.4,289.3 554.0,289.5 556.6,289.7 559.2,289.9 561.8,290.1 564.4,290.3 567.0,290.6 569.6,290.8 572.2,291.0 574.8,291.2 577.4,291.4 580.0,291.6"/>
+</svg>
+</div>
+<figcaption><code>density()</code> の出力を 5 km ごとに描いたもの（対数軸）。地表の 1.225 kg/m³ から、高度 400 km では約 4×10⁻¹² kg/m³ まで、15 桁近く小さくなります。</figcaption>
+</figure>
+
+<p>抵抗の加速度は、衛星と<strong>地球と一緒に回る大気</strong>との相対速度で決まります。</p>
+<div class="eq">\[ \mathbf v_\text{rel} = \mathbf v - \boldsymbol\omega_\oplus\times\mathbf r, \qquad \mathbf a_D = -\frac12\,\rho\,B\,|\mathbf v_\text{rel}|\,\mathbf v_\text{rel}\times 1000, \qquad B = \frac{C_D A}{m}\ [\text{m}^2/\text{kg}] \]</div>
+<p>最後の ×1000 は単位をそろえるための係数です。ρ が kg/m³、B が m²/kg、v が km/s なので、\(\rho B v^2\) は \(10^6\,\text{m/s}^2\) 単位の値になります。km/s² に直すには \(10^{-3}\) を掛けるので、合わせて \(10^{3}\) 倍です。</p>
+<p>B の既定値は 0.01 m²/kg で、デオービットのミッションでは <code>simSetBallistic</code> で 0.02 m²/kg にしています。画面から B を変える手段はありません。テスト <code>drag_decays</code> では、高度 250 km・B = 0.02 の軌道を 1 日積分し、軌道長半径が 1 km 以上下がることを確かめています。</p>
+<div class="approx"><span class="tag">近似</span>
+<p>密度は時刻・季節・太陽活動によらず、高度だけで決まります。実際の熱圏の密度は、太陽活動によって数倍から 10 倍近く変わります。抵抗係数・断面積・質量も一定です。</p>
+</div>
+
+<h2 id="dp54">Dormand–Prince 5(4) 積分器</h2>
+<p>状態 \(\mathbf y = (x, y, z, v_x, v_y, v_z)\) について、常微分方程式 \(\dot{\mathbf y} = (\mathbf v, \mathbf a(t, \mathbf r, \mathbf v))\) を、7 段の埋め込み型ルンゲ＝クッタ法で解きます（<code>numeric::dp_step</code>）。係数は標準的な Dormand–Prince（MATLAB の <code>ode45</code> と同じ）です。</p>
+<div class="eq">\[
+\begin{array}{c|ccccccc}
+0 \\
+\tfrac15 & \tfrac15 \\
+\tfrac3{10} & \tfrac3{40} & \tfrac9{40} \\
+\tfrac45 & \tfrac{44}{45} & -\tfrac{56}{15} & \tfrac{32}9 \\
+\tfrac89 & \tfrac{19372}{6561} & -\tfrac{25360}{2187} & \tfrac{64448}{6561} & -\tfrac{212}{729} \\
+1 & \tfrac{9017}{3168} & -\tfrac{355}{33} & \tfrac{46732}{5247} & \tfrac{49}{176} & -\tfrac{5103}{18656} \\
+\hline
+b & \tfrac{35}{384} & 0 & \tfrac{500}{1113} & \tfrac{125}{192} & -\tfrac{2187}{6784} & \tfrac{11}{84} & 0\\
+b-b^* & \tfrac{71}{57600} & 0 & -\tfrac{71}{16695} & \tfrac{71}{1920} & -\tfrac{17253}{339200} & \tfrac{22}{525} & -\tfrac1{40}
+\end{array}\]</div>
+<p>5 次の解 \(\mathbf y_{n+1}\) で状態を進めます。誤差は、5 次と 4 次の解の差 \(\mathbf e = h\sum (b_i - b_i^*)\mathbf k_i\) で見積もります。7 段目の \(\mathbf k_7\) は、新しい状態での導関数です（FSAL 型ですが、実装では次のステップで使い回さず計算し直しています）。</p>
+
+<h3>誤差の評価と刻み幅の制御</h3>
+<p>誤差は成分ごとに許容量で割り、その最大値を使います。絶対許容誤差・相対許容誤差はどちらも \(10^{-10}\) です。1 ステップあたりの局所誤差を、LEO の位置で 10⁻⁶ km（1 mm）程度、速度で 10⁻⁹ km/s 程度に抑えていることになります。長時間の積分では、この誤差が積み重なります。</p>
+<div class="eq">\[ \text{err} = \max_i \frac{|e_i|}{10^{-10} + 10^{-10}\max(|y_i|, |y_{n+1,i}|)} \]</div>
+<div class="tbl"><table>
+<thead><tr><th>状況</th><th>刻み幅の更新</th></tr></thead>
+<tbody>
+<tr><td>採用（err ≤ 1）</td><td>\(h \leftarrow h\cdot\mathrm{clamp}(0.9\,\text{err}^{-1/5},\ 0.2,\ 5)\)。err = 0 なら 5 倍</td></tr>
+<tr><td>棄却（err &gt; 1）</td><td>\(h \leftarrow h\cdot\mathrm{clamp}(0.9\,\text{err}^{-1/4},\ 0.1,\ 0.9)\) でやり直し</td></tr>
+<tr><td>刻みの上限</td><td>\(h_\text{max} = \mathrm{clamp}(r/6,\ 30,\ 3600)\) 秒。LEO（r ≈ 6800 km）では約 1130 秒</td></tr>
+<tr><td>刻みの下限</td><td>\(|h| &lt; 10^{-3}\) 秒なら、誤差が大きくても採用して先へ進む</td></tr>
+<tr><td>初期刻み</td><td>\(\mathrm{clamp}(0.01\,r/v,\ 1,\ 300)\) 秒</td></tr>
+<tr><td>終端</td><td>目標時刻をまたぐステップは、ちょうど終端で止まるように縮める。縮めたステップの幅は次回の初期刻みに引き継がない</td></tr>
+<tr><td>暴走防止</td><td>1 回の <code>advance</code> で最大 20 万ステップ</td></tr>
+</tbody></table></div>
+<p><code>Integrator</code> は直前の時刻・状態・刻み幅を保持しています。そのため、毎フレーム少しずつ進めても、刻み幅を小さい値からやり直す必要がありません。逆向き（過去へ）の積分にも対応しています。<code>advance_with</code> は、採用したステップごとにコールバックを呼びます。コールバックが <code>false</code> を返すと積分を止めます。これを使って、大気圏への突入をステップ単位で検出しています（04 章）。</p>
+<p>テスト <code>matches_kepler_without_perturbations</code> では、摂動なしで a = 12 000 km・e = 0.3 の軌道を 3 周と 1234 秒進め、解析解との差が 50 m 以内であることを確かめています。</p>
+
+<h2 id="sgp4">TLE と SGP4</h2>
+<p>CelesTrak から取得した実在の衛星は、2 行軌道要素（TLE）を SGP4 で伝播します。実装には Rust の <code>sgp4</code> クレート（v2.4）を使っています。SGP4 は NORAD の解析的な理論で、J2〜J4、大気抵抗（TLE の B* 項）、周期 225 分以上の軌道では月・太陽の長周期効果（SDP4）を含みます。TLE はこの理論に合わせて作られた「平均要素」なので、Kepler モードの要素として直接使ってはいけません。</p>
+<ol>
+  <li><code>Sim::add_tle</code> が <code>sgp4::Elements::from_tle</code> で TLE を読み、<code>Constants::from_elements</code> で伝播用の定数を作ります。</li>
+  <li>元期は J2000 からのユリウス年で返ってくるので、\(t_\text{epoch} = 946\,728\,000 + y\times365.25\times86\,400\) で UNIX 秒にします。</li>
+  <li>ある時刻の状態は、元期からの経過分 \((t - t_\text{epoch})/60\) を <code>constants.propagate</code> に渡して得ます。出力は TEME 座標系の km と km/s で、そのまま ECI として扱います。</li>
+  <li>伝播に失敗したとき（離心率が範囲外になる、衛星が落ちるなど）は <code>None</code> を返します。04 章のとおり、これは落下として扱います。</li>
+</ol>
+<p>テスト <code>tle_iss_altitude</code> では、ISS の TLE から求めた高度が 350〜450 km、傾斜角が 51.63° ± 0.2° になることを確かめています。</p>
+<div class="note"><span class="tag">噴射すると SGP4 ではなくなる</span>
+<p>SGP4 は TLE に固有の理論なので、途中で速度を変えた軌道は表せません。噴射すると、その瞬間の状態を起点に Kepler（または数値積分）へ切り替わります。<code>Sim::set_propagator</code> で SGP4 に戻せるのは、TLE を持っていて、まだ一度も噴射していない（<code>dv_used == 0</code>）衛星だけです。</p>
+</div>
+<h3>TLE の取得</h3>
+<p><code>Catalog.kt</code> は、アプリに同梱した TLE（<code>assets/tle/*.tle</code>）を読みます。データ画面で更新すると、<code>https://celestrak.org/NORAD/elements/gp.php?GROUP=…&amp;FORMAT=tle</code> から最新の TLE を取得し、<code>filesDir/tle/</code> に保存します。以後はそのファイルを優先して読みます。通信は利用者が操作したときだけ行います。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>座標系・時刻・天体暦 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">01 · Frames &amp; Time</p>
+  <h1>座標系・時刻・天体暦</h1>
+  <p class="lede">衛星の位置は、地球中心の慣性座標系（ECI）で計算します。地表との対応をとるには地球の自転角（GMST）が必要で、昼夜や影には太陽の方向、月フライバイには月の位置が必要です。この章ではそれらの計算を説明します。</p>
+  <div class="src"><code>core/src/astro.rs</code><code>core/src/consts.rs</code><code>core/src/vec3.rs</code><code>app/…/core/Units.kt</code></div>
+</header>
+
+<h2 id="eci">慣性座標系 ECI</h2>
+<p>コアの位置・速度は、すべて地球中心の赤道座標系で表します。</p>
+<ul>
+  <li>原点は地球の中心です。</li>
+  <li>\(+z\) 軸は地球の自転軸（北極方向）です。</li>
+  <li>\(+x\) 軸は春分点方向、\(+y\) 軸は右手系になるように決まります。</li>
+</ul>
+<p>この座標系は回転しないので、ニュートンの運動方程式をそのまま適用できます。厳密には、歳差と章動の扱いで J2000・TEME・日付の平均赤道など複数の流儀がありますが、アプリでは区別していません。後で述べる太陽・月の暦は、どれも「日付の平均春分点・平均赤道」を基準にしています。一方、SGP4 の出力は TEME 座標系ですが、そのまま ECI として扱っています。TEME と日付の平均赤道の差は章動の分で、最大約 17 秒角です（LEO の高さで約 0.6 km）。ゲームの用途では見分けがつきません。</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 640 300" width="640" role="img" aria-label="ECI と ECEF の関係">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-ink"/></marker>
+  <marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="fill-acc"/></marker></defs>
+  <!-- equatorial plane seen from +z -->
+  <circle cx="190" cy="150" r="110" class="mut" stroke-dasharray="4 4"/>
+  <circle cx="190" cy="150" r="56" class="fill-panel ink"/>
+  <line x1="190" y1="150" x2="320" y2="150" class="ink" stroke-width="1.6" marker-end="url(#ar)"/>
+  <text x="326" y="155" font-size="13">x（春分点 ♈）</text>
+  <line x1="190" y1="150" x2="190" y2="22" class="ink" stroke-width="1.6" marker-end="url(#ar)"/>
+  <text x="198" y="26" font-size="13">y</text>
+  <line x1="190" y1="150" x2="283" y2="78" class="acc" stroke-width="1.8" marker-end="url(#ara)"/>
+  <text x="290" y="74" font-size="13" class="a">グリニッジ子午線</text>
+  <path d="M 250 150 A 60 60 0 0 0 237 113" class="acc" stroke-width="1.4"/>
+  <text x="256" y="132" font-size="13" class="a">θ<tspan font-size="10" dy="3">GMST</tspan></text>
+  <circle cx="190" cy="150" r="3" class="fill-ink"/>
+  <text x="190" y="284" font-size="12.5" text-anchor="middle" class="m">北極（+z）から見た赤道面</text>
+  <!-- formulas -->
+  <text x="390" y="200" font-size="13" class="mono">r_ECEF = Rz(−θ) · r_ECI</text>
+  <text x="390" y="224" font-size="13" class="mono">r_ECI  = Rz(+θ) · r_ECEF</text>
+  <text x="390" y="252" font-size="12" class="m">z 軸まわりの回転だけで変換する</text>
+</svg>
+</div>
+<figcaption>ECI の \(x\) 軸は空間に固定され、地球だけが東向きに回転します。ある時刻にグリニッジ子午線が \(x\) 軸から何度回ったかを表すのが GMST \(\theta\) です。</figcaption>
+</figure>
+
+<h2 id="time">時刻と GMST</h2>
+<p>時刻は UNIX 秒 \(t\) で持ちます。天体の計算では、J2000.0 からの経過日数 \(d\) とユリウス世紀 \(T\) を使います（<code>astro::days_since_j2000</code>）。</p>
+<div class="eq">\[ d = \frac{t - 946\,728\,000}{86\,400}, \qquad T = \frac{d}{36\,525} \]</div>
+<p>グリニッジ平均恒星時（GMST）は IAU 1982 の式を日数で表したもので、度で次のように計算します（<code>astro::gmst</code>）。</p>
+<div class="eq">\[ \theta_\text{GMST} = 280.460\,618\,37^\circ + 360.985\,647\,366\,29^\circ\, d + 0.000\,387\,933^\circ\, T^2 \pmod{360^\circ} \]</div>
+<p>1 日あたりの係数 360.9856…° は、地球が恒星に対して 1 太陽日で 1 回転より約 0.9856° 余分に回ることを表しています。Kotlin 側の <code>Units.kt</code> にも同じ式の <code>gmst()</code> があり、描画のたびに JNI を呼ばずに地球の回転角を求めています。</p>
+<div class="approx"><span class="tag">近似</span>
+<p>UTC を UT1 の代わりに使っています（差は最大 0.9 秒で、地表では約 400 m のずれ）。TT と UTC の差（約 69 秒）も無視しています。章動による補正（分点差、最大約 1 秒）も入れていないので、得られるのは平均恒星時です。ただし TEME は GMST で地球固定座標に結ぶよう定義された座標系なので、SGP4 の衛星にとっては GMST を使うのが正しい組み合わせです。</p>
+</div>
+
+<h2 id="ecef">地球固定座標と緯度・経度・高度</h2>
+<p>地球固定座標系（ECEF）への変換は、\(z\) 軸まわりに \(-\theta_\text{GMST}\) 回すだけです（<code>astro::eci_to_ecef</code>）。極運動は考えません。</p>
+<div class="eq">\[ \mathbf r_\text{ECEF} = R_z(-\theta)\,\mathbf r_\text{ECI}, \qquad R_z(a)=\begin{pmatrix}\cos a & -\sin a & 0\\ \sin a & \cos a & 0\\ 0&0&1\end{pmatrix} \]</div>
+<p>緯度・経度・高度は、<strong>地球を半径 \(R_\oplus\) の球とみなして</strong> 求めます（<code>astro::lat_lon_alt</code>）。</p>
+<div class="eq">\[ \varphi = \arcsin\frac{z}{|\mathbf r|}, \qquad \lambda = \operatorname{atan2}(y, x), \qquad h = |\mathbf r| - R_\oplus \]</div>
+<p>逆変換 <code>astro::lat_lon_to_ecef</code> は \((r\cos\varphi\cos\lambda,\ r\cos\varphi\sin\lambda,\ r\sin\varphi)\) です。発射場・地表マーカー・落下点の判定に使います。</p>
+<div class="approx"><span class="tag">近似</span>
+<p>実際の地球は扁平率 1/298.257 の回転楕円体で、極半径は赤道半径より約 21 km 短くなっています。球として扱うので、高緯度の高度は最大で約 21 km 低く出ます（極の上空 400 km の衛星は、高度 379 km と表示される）。また、ここでの緯度は地心緯度で、地図で使う測地緯度とは中緯度で最大 0.19° ずれます。</p>
+</div>
+
+<h2 id="sun">太陽の位置</h2>
+<p><code>astro::sun_pos</code> は、天文年鑑（Astronomical Almanac）の低精度式をそのまま実装しています。J2000 からの日数 \(n\) を使います。</p>
+<div class="eq">\[\begin{aligned}
+L &= 280.460^\circ + 0.985\,647\,4^\circ\, n &&\text{平均黄経}\\
+g &= 357.528^\circ + 0.985\,600\,3^\circ\, n &&\text{平均近点角}\\
+\lambda_\odot &= L + 1.915^\circ \sin g + 0.020^\circ \sin 2g &&\text{黄経（中心差を補正）}\\
+r_\odot &= (1.000\,14 - 0.016\,71\cos g - 0.000\,14\cos 2g)\ \text{AU}
+\end{aligned}\]</div>
+<p>太陽の黄緯は 0 とみなし、黄道傾斜角 \(\varepsilon\) だけ \(x\) 軸まわりに回して赤道座標にします。</p>
+<div class="eq">\[ \varepsilon = 23.439\,291^\circ - 0.013\,004\,2^\circ\,T, \qquad \mathbf r_\odot = r_\odot\,(\cos\lambda_\odot,\ \cos\varepsilon\sin\lambda_\odot,\ \sin\varepsilon\sin\lambda_\odot) \]</div>
+<p>精度は約 0.01° です。テスト <code>sun_at_june_solstice_north</code> では、2024 年 6 月 20 日 20:51 UTC（夏至）の太陽の赤緯が 23.44° ± 0.1° に入ることを確かめています。<code>sun_dir</code> はこれを単位ベクトルにしたもので、描画の光源方向と影の判定に使います。</p>
+
+<h2 id="moon">月の位置</h2>
+<p><code>astro::moon_pos</code> は、月の黄経・黄緯・地平視差を、主な周期項の三角級数で表した式です（天文年鑑の低精度式）。ユリウス世紀 \(T\) を使います。</p>
+<div class="eq">\[\begin{aligned}
+\lambda_\mathrm{M} = 218.32^\circ &+ 481\,267.881^\circ T + 6.29^\circ\sin(135.0^\circ + 477\,198.87^\circ T) - 1.27^\circ\sin(259.3^\circ - 413\,335.36^\circ T)\\
+&+ 0.66^\circ\sin(235.7^\circ + 890\,534.22^\circ T) + 0.21^\circ\sin(269.9^\circ + 954\,397.74^\circ T)\\
+&- 0.19^\circ\sin(357.5^\circ + 35\,999.05^\circ T) - 0.11^\circ\sin(186.5^\circ + 966\,404.03^\circ T)\\[4pt]
+\beta_\mathrm{M} = 5.13^\circ&\sin(93.3^\circ + 483\,202.02^\circ T) + 0.28^\circ\sin(228.2^\circ + 960\,400.89^\circ T)\\
+&- 0.28^\circ\sin(318.3^\circ + 6\,003.15^\circ T) - 0.17^\circ\sin(217.6^\circ - 407\,332.21^\circ T)\\[4pt]
+\pi_\mathrm{M} = 0.9508^\circ &+ 0.0518^\circ\cos(135.0^\circ + 477\,198.87^\circ T) + 0.0095^\circ\cos(259.3^\circ - 413\,335.36^\circ T)\\
+&+ 0.0078^\circ\cos(235.7^\circ + 890\,534.22^\circ T) + 0.0028^\circ\cos(269.9^\circ + 954\,397.74^\circ T)
+\end{aligned}\]</div>
+<p>主な項の意味は次のとおりです。</p>
+<ul>
+  <li>6.29° の項は、月の軌道の離心率による中心差です。</li>
+  <li>−1.27° は出差（evection）、0.66° は二均差（variation）です。どちらも太陽の摂動によるものです。</li>
+  <li>−0.19° は年差です。</li>
+</ul>
+<p>距離は地平視差から \(r_\mathrm{M} = R_\oplus / \sin\pi_\mathrm{M}\) で求めます。黄道座標で位置を作り、\(\varepsilon\) だけ回して赤道座標にします。精度は黄経で約 0.3°、黄緯で約 0.2°、視差で約 0.003°（距離に直すと約 1 200 km）です。テスト <code>moon_distance_reasonable</code> では、30 日分の距離が 355 000〜408 000 km の範囲に入ることを確かめています。</p>
+<p>月の速度は解析的に微分せず、±60 秒の中心差分で求めます（<code>astro::moon_state</code>）。</p>
+<div class="eq">\[ \mathbf v_\mathrm{M}(t) \approx \frac{\mathbf r_\mathrm{M}(t+60) - \mathbf r_\mathrm{M}(t-60)}{120} \]</div>
+<p>月は「衛星」として伝播するのではなく、毎回この暦の式で直接位置を求めます。重力の計算（03 章）でも、最接近の探索（04 章）でも同じ関数を使います。</p>
+
+<h2 id="vec">ベクトル演算</h2>
+<p><code>vec3.rs</code> の <code>V3</code> は、<code>f64</code> の 3 次元ベクトルです。内積・外積・ノルム・正規化に加えて、座標変換に使う回転 <code>rot_z</code> と <code>rot_x</code> を持っています。<code>State</code> は位置 \(\mathbf r\)（km）と速度 \(\mathbf v\)（km/s）の組です。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

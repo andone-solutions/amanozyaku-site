@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>二体問題 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">02 · Two-Body Problem</p>
+  <h1>二体問題</h1>
+  <p class="lede">地球を質点とみなし、衛星には地球の重力だけがはたらくとすると、軌道は円錐曲線（楕円・放物線・双曲線）になり、解析的に解けます。アプリの Kepler モード・軌道要素の表示・予測線・計画の下ごしらえは、すべてこの章の関数で計算しています。</p>
+  <div class="src"><code>core/src/kepler.rs</code><code>core/src/sim.rs (time_between)</code><code>core/src/launch.rs (orbit_path)</code></div>
+</header>
+
+<h2 id="eom">運動方程式と保存量</h2>
+<div class="eq">\[ \ddot{\mathbf r} = -\frac{\mu}{r^3}\,\mathbf r, \qquad \mu = 398\,600.4418\ \text{km}^3/\text{s}^2 \]</div>
+<p>この運動では、次の 3 つの量が一定に保たれます。</p>
+<div class="eq">\[ \mathbf h = \mathbf r\times\mathbf v \ (\text{角運動量}), \qquad \varepsilon = \frac{v^2}{2} - \frac{\mu}{r} = -\frac{\mu}{2a}\ (\text{比エネルギー}), \qquad \mathbf e = \frac{(v^2 - \mu/r)\,\mathbf r - (\mathbf r\cdot\mathbf v)\,\mathbf v}{\mu}\ (\text{離心率ベクトル}) \]</div>
+<p>エネルギーの式を速さについて解くと vis-viva 式になります。打ち上げの投入速度、ホーマン遷移の噴射量、ランデブーの初期推定など、アプリのあちこちで使います。</p>
+<div class="eq">\[ v = \sqrt{\mu\left(\frac{2}{r} - \frac{1}{a}\right)}, \qquad v_\text{circ} = \sqrt{\frac{\mu}{r}}\ \ (\texttt{kepler::v\_circ}) \]</div>
+
+<h2 id="elements">古典軌道要素</h2>
+<p><code>kepler::Elements</code> は 6 つの要素で軌道と軌道上の位置を表します。角度はラジアンです。</p>
+<dl class="params">
+  <dt>a</dt><dd>軌道長半径 [km]。双曲線軌道では負の値になる（\(a = -\mu/2\varepsilon\)）。放物線に近い軌道では非常に大きな有限の値になり、エネルギーがちょうど 0 のときだけ <code>∞</code>。</dd>
+  <dt>e</dt><dd>離心率。0 が円、0〜1 が楕円、1 より大きいと双曲線。</dd>
+  <dt>i</dt><dd>軌道傾斜角。赤道面と軌道面のなす角（0〜180°）。</dd>
+  <dt>raan</dt><dd>昇交点赤経 Ω。\(x\) 軸から、衛星が南から北へ赤道を横切る点までの角度。</dd>
+  <dt>argp</dt><dd>近地点引数 ω。昇交点から近地点までの角度（軌道面内）。</dd>
+  <dt>nu</dt><dd>真近点角 ν。近地点から衛星までの角度。</dd>
+</dl>
+<p>派生量として、近地点距離 \(r_p = a(1-e)\)、遠地点距離 \(r_a = a(1+e)\)（\(e\ge1\) では ∞）、周期 \(P = 2\pi\sqrt{a^3/\mu}\)（楕円のみ）を返すメソッドがあります。画面に出す「近地点高度・遠地点高度」は、それぞれから \(R_\oplus\) を引いた値です。</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 640 320" width="640" role="img" aria-label="楕円軌道の幾何">
+  <defs><marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="fill-brn"/></marker></defs>
+  <ellipse cx="290" cy="165" rx="200" ry="160" class="acc" stroke-width="2"/>
+  <line x1="90" y1="165" x2="490" y2="165" class="mut" stroke-dasharray="4 4"/>
+  <circle cx="410" cy="165" r="22" class="fill-panel ink"/>
+  <text x="410" y="200" font-size="12" text-anchor="middle">地球（焦点）</text>
+  <circle cx="290" cy="165" r="2.5" class="fill-mut"/>
+  <text x="290" y="184" font-size="12" text-anchor="middle" class="m">中心</text>
+  <line x1="290" y1="150" x2="490" y2="150" class="ink" stroke-width="1"/>
+  <text x="390" y="143" font-size="12.5" text-anchor="middle">a</text>
+  <line x1="290" y1="158" x2="410" y2="158" class="mut"/>
+  <text x="350" y="236" font-size="12.5" text-anchor="middle" class="m">焦点距離 ae</text>
+  <line x1="350" y1="224" x2="350" y2="168" class="mut" stroke-dasharray="2 3"/>
+  <circle cx="490" cy="165" r="4" class="fill-ink"/><text x="498" y="186" font-size="12.5">近地点 r<tspan font-size="10" dy="3">p</tspan><tspan dy="-3"> = a(1−e)</tspan></text>
+  <circle cx="90" cy="165" r="4" class="fill-ink"/><text x="20" y="186" font-size="12.5">遠地点 r<tspan font-size="10" dy="3">a</tspan></text>
+  <line x1="410" y1="165" x2="446.3" y2="65.2" class="ink" stroke-width="1.4"/>
+  <text x="438" y="120" font-size="12.5">r</text>
+  <path d="M 450 165 A 40 40 0 0 0 423.7 127.4" class="ink"/>
+  <text x="452" y="140" font-size="13">ν</text>
+  <circle cx="446.3" cy="65.2" r="6" class="fill-brn"/>
+  <line x1="446.3" y1="65.2" x2="412" y2="31" class="brn" stroke-width="2" marker-end="url(#arb)"/>
+  <text x="372" y="26" font-size="12.5" class="b">v</text>
+</svg>
+</div>
+<figcaption>e = 0.6 の楕円（縮尺どおり）。地球は中心ではなく焦点にあり、\(r = p/(1+e\cos\nu)\)、\(p = a(1-e^2)\) です。</figcaption>
+</figure>
+
+<h2 id="coe2rv">要素から状態ベクトルへ</h2>
+<p><code>kepler::coe_to_rv</code> は、まず近点座標系（近地点方向が \(x\)、軌道面が \(xy\)）で位置と速度を作ります。</p>
+<div class="eq">\[ p = a(1-e^2),\quad r = \frac{p}{1+e\cos\nu},\quad \mathbf r_{pf} = r\,(\cos\nu,\ \sin\nu,\ 0),\quad \mathbf v_{pf} = \sqrt{\frac{\mu}{|p|}}\,(-\sin\nu,\ e+\cos\nu,\ 0) \]</div>
+<p>次に、近地点引数・傾斜角・昇交点赤経の順に回転して ECI に移します。</p>
+<div class="eq">\[ \mathbf r = R_z(\Omega)\,R_x(i)\,R_z(\omega)\,\mathbf r_{pf} \]</div>
+<p>\(|p| &lt; 10^{-9}\) のときは \(p = 10^{-9}\) に置き換えて、0 での割り算を避けます。双曲線軌道では \(a&lt;0\)、\(e&gt;1\) なので \(p&gt;0\) となり、同じ式がそのまま使えます。ミッションの初期配置（<code>simAddElements</code>）は、JNI で度をラジアンに変えてからこの関数を呼びます。</p>
+
+<h2 id="rv2coe">状態ベクトルから要素へ</h2>
+<p><code>kepler::rv_to_coe</code> は教科書どおりの手順に、円軌道や赤道軌道で角度が定まらない場合の決まりを加えたものです。</p>
+<ol>
+  <li>\(\mathbf h = \mathbf r\times\mathbf v\)、昇交点ベクトル \(\mathbf n = \hat{\mathbf z}\times\mathbf h\)、離心率ベクトル \(\mathbf e\)、エネルギー \(\varepsilon\) を求める。</li>
+  <li>\(a = -\mu/(2\varepsilon)\)。エネルギーがちょうど 0 のときだけ ∞ にする。放物線に近い軌道でも a を有限に保つので、\(a(1-e)\) などが NaN になりません。落下判定は <code>!(近地点 ≥ 境界)</code> の形で比べ、NaN になった場合も細かい判定に回します。</li>
+  <li>\(i = \arccos(h_z / h)\)。</li>
+  <li>\(|\mathbf n| &lt; 10^{-9}\max(h, 1)\) なら<strong>赤道軌道</strong>、\(e &lt; 10^{-8}\) なら<strong>円軌道</strong>とみなす。</li>
+</ol>
+<div class="tbl"><table>
+<thead><tr><th>場合</th><th>Ω</th><th>ω</th><th>ν に入れる角度</th></tr></thead>
+<tbody>
+<tr><td>一般（傾いた楕円）</td><td>\(\arccos(n_x/n)\)、\(n_y&lt;0\) なら \(2\pi-\)</td><td>\(\arccos(\mathbf n\cdot\mathbf e/ne)\)、\(e_z&lt;0\) なら \(2\pi-\)</td><td>\(\arccos(\mathbf e\cdot\mathbf r/er)\)、\(\mathbf r\cdot\mathbf v&lt;0\) なら \(2\pi-\)</td></tr>
+<tr><td>赤道・楕円</td><td>0</td><td>近地点黄経 \(\operatorname{atan2}(e_y, e_x)\)（逆行なら符号反転）</td><td>同上</td></tr>
+<tr><td>傾いた円</td><td>一般と同じ</td><td>0</td><td>緯度引数 \(u\)（昇交点から測る）。\(r_z&lt;0\) なら \(2\pi-u\)</td></tr>
+<tr><td>赤道・円</td><td>0</td><td>0</td><td>真経度（\(x\) 軸から測る）。\(r_y\,\mathrm{sgn}(h_z)&lt;0\) なら \(2\pi-\)</td></tr>
+</tbody></table></div>
+<p>このように決めておくと、円軌道で ω と ν が不定になっても、\(\omega + \nu\) が常に衛星の実際の位置角になります。<code>coe_to_rv</code> に戻したときも同じ位置が再現されます。テスト <code>coe_roundtrip</code> では、往復させたときの誤差が a で 10⁻⁶ km、角度で 10⁻⁹ rad 以内であることを確かめています。</p>
+
+<h2 id="universal">普遍変数による伝播</h2>
+<p><code>kepler::propagate(s, dt, mu)</code> は、状態 \((\mathbf r_0, \mathbf v_0)\) から \(\Delta t\) 秒後の状態を求めます。楕円・放物線・双曲線を 1 つの式で扱える<strong>普遍変数 \(\chi\)</strong> の定式化（Vallado / Curtis）を使っています。</p>
+<h3>準備</h3>
+<div class="eq">\[ r_0 = |\mathbf r_0|,\quad v_{r0} = \frac{\mathbf r_0\cdot\mathbf v_0}{r_0},\quad \alpha = \frac{2}{r_0} - \frac{v_0^2}{\mu} = \frac{1}{a} \]</div>
+<p>\(\alpha&gt;0\) なら楕円、\(\alpha&lt;0\) なら双曲線、\(\alpha \approx 0\) なら放物線です（判定の閾値は \(|\alpha|\le10^{-12}\)）。</p>
+<h3>Stumpff 関数</h3>
+<div class="eq">\[ C(z)=\begin{cases}\dfrac{1-\cos\sqrt z}{z} & z&gt;0\\[6pt] \dfrac{\cosh\sqrt{-z}-1}{-z} & z&lt;0\end{cases} \qquad S(z)=\begin{cases}\dfrac{\sqrt z-\sin\sqrt z}{\sqrt{z}^{\,3}} & z&gt;0\\[6pt] \dfrac{\sinh\sqrt{-z}-\sqrt{-z}}{\sqrt{-z}^{\,3}} & z&lt;0\end{cases} \]</div>
+<p>\(|z| \le 10^{-6}\) では桁落ちを避けるため、テイラー展開を使います。</p>
+<div class="eq">\[ C \approx \tfrac12 - \tfrac{z}{24} + \tfrac{z^2}{720}, \qquad S \approx \tfrac16 - \tfrac{z}{120} + \tfrac{z^2}{5040} \]</div>
+<h3>普遍ケプラー方程式</h3>
+<p>\(z = \alpha\chi^2\) として、次の \(F(\chi) = 0\) をニュートン法で解きます。</p>
+<div class="eq">\[\begin{aligned}
+F(\chi) &= \frac{r_0 v_{r0}}{\sqrt\mu}\,\chi^2 C(z) + (1-\alpha r_0)\,\chi^3 S(z) + r_0\,\chi - \sqrt\mu\,\Delta t\\
+F'(\chi) &= \frac{r_0 v_{r0}}{\sqrt\mu}\,\chi\,\bigl(1-\alpha\chi^2 S(z)\bigr) + (1-\alpha r_0)\,\chi^2 C(z) + r_0
+\end{aligned}\]</div>
+<p>収束を安定させるために、次の工夫をしています。</p>
+<ul>
+  <li><strong>周期で割った余りを使う。</strong> 楕円のとき \(\Delta t\) を周期 \(P = 2\pi/(\alpha^{3/2}\sqrt\mu)\) で割った余りに置き換え、伝播を 1 周未満にします。10 万倍ワープで何日も先を計算しても、反復回数は増えません。</li>
+  <li><strong>軌道の種類に応じた初期値を使う。</strong>
+    <ul>
+      <li>楕円は \(\chi_0 = \sqrt\mu\,\alpha\,\Delta t\) です。</li>
+      <li>双曲線は Vallado の式 \(\chi_0 = \mathrm{sgn}(\Delta t)\sqrt{-a}\,\ln\dfrac{-2\mu\alpha\Delta t}{\mathbf r_0\cdot\mathbf v_0 + \mathrm{sgn}(\Delta t)\sqrt{-\mu a}\,(1-r_0\alpha)}\) です。対数の引数が正でないときは \(\sqrt\mu\Delta t/r_0\) を使います。</li>
+      <li>放物線は \(\chi_0 = \sqrt\mu\,\Delta t/r_0\) です。</li>
+    </ul>
+  </li>
+  <li><strong>ステップに上限を設ける。</strong> 1 回のニュートンステップの大きさを \(\max(|\chi|, 1)\) までに抑え、遠くへ飛ぶのを防ぎます。</li>
+  <li><strong>収束判定。</strong> \(|\Delta\chi| &lt; 10^{-10}\max(|\chi|,1)\) で収束とみなします。反復は最大 200 回で、ステップが NaN や ∞ になったら打ち切ります。</li>
+</ul>
+<h3>ラグランジュ係数</h3>
+<p>求めた \(\chi\) から、\(f, g, \dot f, \dot g\) を使って新しい状態を組み立てます。</p>
+<div class="eq">\[\begin{aligned}
+f &= 1 - \frac{\chi^2}{r_0}C, & g &= \Delta t - \frac{\chi^3}{\sqrt\mu}S, & \mathbf r &= f\,\mathbf r_0 + g\,\mathbf v_0\\
+\dot f &= \frac{\sqrt\mu}{r\,r_0}\bigl(\alpha\chi^3 S - \chi\bigr), & \dot g &= 1 - \frac{\chi^2}{r}C, & \mathbf v &= \dot f\,\mathbf r_0 + \dot g\,\mathbf v_0
+\end{aligned}\]</div>
+<p>テストは 2 つあります。<code>full_period_returns</code> では、a = 26 600 km、e = 0.74 の軌道（モルニヤ型）を 1 周期進めると、元の位置に 1 m 以内で戻ることを確かめています。0.37 周期と 0.63 周期に分けて進めても同じです。<code>hyperbolic_energy_conserved</code> では、双曲線軌道を ±5 万秒伝播しても、エネルギーが 10⁻⁸ 以内、角運動量が 10⁻⁶ 以内で保たれることを確かめています。</p>
+
+<h2 id="kepler-eq">2 点間の飛行時間</h2>
+<p><code>sim::time_between(el, ν₀, ν₁)</code> は、楕円軌道上で真近点角 \(\nu_0\) から \(\nu_1\) まで進むのにかかる時間を、常に前向き・1 周未満で返します。円化計画（05 章）で「次の遠地点まであと何秒か」を求めるのに使います。</p>
+<div class="eq">\[ E = 2\arctan\!\left(\sqrt{\frac{1-e}{1+e}}\tan\frac{\nu}{2}\right),\qquad M = E - e\sin E,\qquad \Delta t = \frac{(M_1 - M_0) \bmod 2\pi}{n},\quad n=\sqrt{\mu/a^3} \]</div>
+
+<h2 id="path">軌道の線を描く</h2>
+<p><code>launch::orbit_path(s, n)</code> は、ある状態から決まる二体軌道を \(n\) 点の折れ線にします。打ち上げ設計画面の予想軌道や、軌道要素を編集するときのプレビューに使います。</p>
+<ul>
+  <li><strong>楕円（\(e&lt;0.999\)）</strong> は、ν を 0〜2π で等間隔に区切ります。</li>
+  <li><strong>開いた軌道</strong> は、漸近線の角度 \(\nu_\infty = \arccos(-1/e)\) から 0.02 rad 手前までを描きます。さらに、半径 150 万 km を超える部分は切り捨てます（\(\nu_\text{cap} = \arccos\bigl((p/r_\text{max} - 1)/e\bigr)\)）。</li>
+</ul>
+<p>実際に衛星が通る予測線（噴射ノードと摂動を含むもの）は、これとは別に <code>Sim::predict</code> で計算します。こちらは 04 章で説明します。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

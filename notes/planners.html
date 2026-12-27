@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>ナビの自動計画 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">06 · Navigator Planners</p>
+  <h1>ナビの自動計画</h1>
+  <p class="lede">ミッション中の「🧭 おまかせ」ボタンは、目的を満たす噴射ノードを自動で作ります。どの計画も、「噴射量を少し変えると到着位置がどう変わるか」を数値的に調べて、狙いとのずれを 0 に近づけるシューティング法が土台です。</p>
+  <div class="src"><code>core/src/plan.rs</code><code>app/…/game/Missions.kt (NaviAction)</code></div>
+</header>
+
+<h2 id="common">共通の約束</h2>
+<ul>
+  <li><strong>既存ノードの扱い。</strong> どの計画も、まず現在時刻より後のノードをすべて消します（<code>clear_future_nodes</code>）。そのうえで、新しく計画したノードを追加します（<code>commit</code>）。失敗したときは −1 を返し、ノードは追加しません。</li>
+  <li><strong>伝播のモデル。</strong> 計画の途中では、衛星を複製し、その衛星自身の伝播方法と力のモデル（J2 や月の重力など）で飛ばして評価します。2 段階で解く計画では、1 段目に高速な二体伝播を使います。</li>
+  <li><strong>評価の制限。</strong> 「おまかせ」を使って成功すると、評価は ★2 までになります（<code>Mission.assisted</code>）。</li>
+</ul>
+
+<h2 id="shoot">シューティング法 shoot()</h2>
+<p>求めたいのは、1 回の噴射 \(\Delta\mathbf v\)（PNR の 3 成分）です。ある時刻に噴射し、別の時刻まで飛ばしたときの「到着位置 − 狙いの点」を、ずれのベクトル \(\mathbf F(\Delta\mathbf v)\)（km）とします。\(|\mathbf F| &lt; \text{tol}\) となる \(\Delta\mathbf v\) を、減衰付きガウス＝ニュートン法（レーベンバーグ＝マルカート法）で探します。</p>
+<ol>
+  <li><strong>ヤコビ行列。</strong> \(\Delta\mathbf v\) の各成分を \(h = 10^{-4}\) km/s（0.1 m/s）だけ動かし、前進差分で \(J = \partial\mathbf F/\partial\Delta\mathbf v\)（3×3）を求めます。1 回の反復で 4 回飛ばすことになります。</li>
+  <li><strong>減衰付き正規方程式。</strong> 次の方程式を解きます。
+    <div class="eq">\[ (J^\top J + \lambda I)\,\mathbf x = -J^\top\mathbf F,\qquad \lambda = \text{damp}\cdot\operatorname{tr}(J^\top J) \]</div>
+    3×3 なので、行列式とスカラー三重積を使ったクラメルの公式で直接解きます。</li>
+  <li><strong>ステップの制限。</strong> \(|\mathbf x|\) が 0.5 km/s を超えるときは、0.5 km/s に縮めます。\(|\Delta\mathbf v|\) が 8 km/s を超えたら、発散とみなして打ち切ります。</li>
+  <li><strong>終了条件。</strong> 最大 30 回反復します。\(|\mathbf F| &lt; 0.2\,\text{tol}\) になったら終わります。それまでに得た中でずれが最小の解を返しますが、それが tol を超えるなら失敗です。</li>
+</ol>
+<p>減衰係数 <code>damp</code> を入れているのは、ちょうど半周後に到着する場合のように、ある方向の噴射が到着位置にほとんど効かないことがあるからです。そのとき \(J^\top J\) がほぼ特異になり、ガウス＝ニュートン法の解が発散します。<code>damp</code> を入れると、効かない方向には大きく動かさなくなります。粗い探索では \(10^{-3}\)、仕上げでは \(10^{-8}\) を使います。</p>
+
+<h2 id="rdv">ランデブー plan_rendezvous(id, target, max_revs)</h2>
+<p>2 回の噴射でターゲットに合流します。1 回目で、ターゲットがいる場所へ向かう軌道に乗ります。2 回目で、ターゲットと速度をそろえます。デブリ回収（<code>max_revs = 6</code>）と ISS ランデブー（<code>max_revs = 8</code>）で使います。</p>
+<p>候補の良し悪しは、次のコストで比べます。\(P\) は自機の周期です。</p>
+<div class="eq">\[ \text{cost} = |\Delta\mathbf v_1| + |\Delta\mathbf v_2| + 0.002\,\frac{t_2 - t_\text{now}}{P}\ \ [\text{km/s}] \]</div>
+<p>最後の項は、待ち時間に対するペナルティです。1 周待つごとに 2 m/s 相当を足します。同じくらいの Δv なら、早く合流できる計画を選ぶためです。</p>
+
+<h3>段階 1：二体で粗く探す</h3>
+<ul>
+  <li><strong>出発時刻。</strong> \(t_1 = t_\text{now} + 60 + w\cdot P/4\)、\(w = 0..3\) の 4 通りです。</li>
+  <li><strong>飛行時間。</strong> \(\text{tof} = P(0.3 + k/16)\)、\(k = 0 .. 16\,\text{max\_revs}-1\) です。0.3 周から、max_revs 周ちょっとまでを 1/16 周刻みで調べます。</li>
+  <li><strong>評価のモデル。</strong> 噴射後の軌道は Kepler で飛ばし、到着時刻のターゲットの位置を狙います。許容誤差は tol = 8 km、<code>damp</code> = 10⁻³ です。</li>
+  <li><strong>連続法。</strong> 前の \(k\) の解を、次の \(k\) の初期値に使います。解けなかったら初期値を 0 に戻します。</li>
+  <li><strong>安全の制約。</strong> 噴射後の近地点が \(R_\oplus\) ＋ 落下高度 ＋ 120 km を下回る解は捨てます。</li>
+  <li><strong>到着時の噴射。</strong> 到着時の相対速度 \(|\mathbf v_\text{tgt} - \mathbf v_\text{arr}|\) を、2 回目の噴射量の見積もりとしてコストに入れます。</li>
+</ul>
+<p>軌道面がわずかに違う場合、飛行時間がちょうど半周や 1 周の倍数に近いと、面外のずれを修正できません。そのため、ここでは数 km のずれを許しています。そのずれは段階 3 で消します。</p>
+
+<h3>段階 2：ホーマン遷移の窓を候補に加える</h3>
+<p>段階 1 の最良解に加えて、教科書どおりの「位相角がちょうどよくなるまで待ってからホーマン遷移」の解も候補にします（<code>hohmann_window</code>）。</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 620 300" width="620" role="img" aria-label="ホーマン遷移の位相角">
+  <circle cx="230" cy="150" r="125" class="mut" stroke-dasharray="5 5"/>
+  <circle cx="230" cy="150" r="95" class="acc" stroke-width="1.6"/>
+  <circle cx="230" cy="150" r="14" class="fill-panel ink"/>
+  <path d="M 325 150 A 110 99 0 0 0 105 150" class="brn" stroke-width="2" stroke-dasharray="7 4"/>
+  <circle cx="325" cy="150" r="6" class="fill-acc"/><text x="334" y="170" font-size="12.5" class="a">自機（出発）</text>
+  <line x1="230" y1="150" x2="325" y2="150" class="mut"/>
+  <line x1="230" y1="150" x2="318.4" y2="64.3" class="mut"/>
+  <circle cx="318.4" cy="64.3" r="6" class="fill-ink"/><text x="326" y="58" font-size="12.5">ターゲット</text>
+  <path d="M 285 150 A 55 55 0 0 0 269.5 111.8" class="ink"/>
+  <text x="290" y="128" font-size="13">φ</text>
+  <circle cx="105" cy="150" r="5" class="fill-brn"/><text x="20" y="140" font-size="12.5" class="b">合流点</text>
+  <text x="400" y="110" font-size="13" class="mono">φ_req = π − n_t · t_H</text>
+  <text x="400" y="136" font-size="12.5" class="m">t_H の間にターゲットは n_t·t_H 進む。</text>
+  <text x="400" y="156" font-size="12.5" class="m">ちょうど 180° 先で出会うには、</text>
+  <text x="400" y="176" font-size="12.5" class="m">出発時にこれだけ先行していればよい。</text>
+</svg>
+</div>
+<figcaption>内側から外側へ移る場合の模式図。自機のほうが角速度が大きいので、待てば位相角 φ は減っていきます。</figcaption>
+</figure>
+<ol>
+  <li>半径を \(r_1 = a_\text{自機}\)、\(r_2 = a_\text{tgt}\) として、\(a_t = (r_1+r_2)/2\)、\(t_H = \pi\sqrt{a_t^3/\mu}\)、平均運動 \(n_1\)、\(n_t\) を求めます。</li>
+  <li>位相角 \(\varphi(t)\) は、ターゲットの位置を自機の軌道面に射影し、自機の進行方向に測った角度（0〜2π）です。</li>
+  <li>必要な位相角は \(\varphi_\text{req} = (\pi - n_t t_H) \bmod 2\pi\) です。位相角は \(\Delta n = n_1 - n_t\) の速さで変わるので、まず \(t_1 = t_\text{now} + 60 + ((\varphi - \varphi_\text{req}) \bmod 2\pi)/\Delta n\) と見積もります（\(\Delta n &lt; 0\) なら符号を合わせます）。</li>
+  <li>その時刻で実際に伝播して位相角のずれを測り、\((-\pi, \pi]\) に折り返して \(t_1 \mathrel{+}= \delta/\Delta n\) で修正します。これを 4 回繰り返します。摂動や離心率による非線形性を吸収するためです。</li>
+  <li>\(t_1\) が 30 秒後から \(30\,P\,\text{max\_revs}\) までの範囲になければ、候補にしません。範囲内なら、vis-viva から求めた順行の Δv を初期値として返します。</li>
+</ol>
+<p>ISS ランデブーの初期配置（ISS の 30 km 下）では、\(\varphi_\text{req}\) は約 0.6° です。自機はほとんど ISS の真下にいるときに出発すればよいことになります。高度差 30 km による位相の進みは 1 周あたり約 2.4° なので、3° 後方からスタートすると約 1 周で窓が来ます。</p>
+
+<h3>段階 3：自機の力のモデルで仕上げる</h3>
+<p>段階 1 と 2 の各候補 \((t_1, \text{tof}, \Delta\mathbf v_\text{guess})\) について、到着時刻を少しずつずらして解き直します。</p>
+<div class="eq">\[ t_2 = t_1 + \text{tof} + \delta\,P,\qquad \delta \in \{0,\ \pm0.03,\ \pm0.06,\ \pm0.1\} \]</div>
+<ul>
+  <li>ちょうど半周後は、面外のずれを噴射で直せない特異点です。到着時刻を少しずらすと、そこから外れます。</li>
+  <li>今度は衛星自身の伝播（J2 入りの数値積分など）で飛ばします。許容誤差は tol = 0.5 km、<code>damp</code> = 10⁻⁸ です。</li>
+  <li>2 回目の噴射は、到着時刻のターゲットとの速度差 \(\mathbf v_\text{tgt} - \mathbf v_\text{arr}\) を、到着時の PNR 座標に分解した値そのものです。</li>
+</ul>
+<p>最もコストの低いものを採用します。テストの結果は次のとおりです（<code>cargo test --release</code>、2026-12-27 に実行）。</p>
+<div class="tbl"><table>
+<thead><tr><th>シナリオ</th><th class="num">合計 Δv</th><th class="num">飛行時間</th><th class="num">到着時の距離 / 相対速度</th></tr></thead>
+<tbody>
+<tr><td>デブリ 1（+8 km、+12°）</td><td class="num">4.4 m/s</td><td class="num">0.8 h</td><td class="num">0.00 km / 0.0 m/s</td></tr>
+<tr><td>デブリ 2（−25 km、−20°、Δi 0.03°）</td><td class="num">19.4 m/s</td><td class="num">0.7 h</td><td class="num">0.00 km / 0.0 m/s</td></tr>
+<tr><td>デブリ 3（+40 km、+35°、ΔΩ 0.05°）</td><td class="num">45.0 m/s</td><td class="num">1.0 h</td><td class="num">0.04 km / 0.0 m/s</td></tr>
+<tr><td>デブリ 4（−12 km、+70°、Δi 0.02°、ΔΩ −0.03°）</td><td class="num">42.0 m/s</td><td class="num">1.0 h</td><td class="num">0.10 km / 0.0 m/s</td></tr>
+<tr><td>デブリ 4 機の合計</td><td class="num">110.8 m/s</td><td></td><td>ミッションの ★3 条件（300 m/s）に対して十分小さい</td></tr>
+<tr><td>ISS 型（J2 入り、30 km 下・3° 後方）</td><td class="num">17.6 m/s</td><td class="num">0.8 h</td><td>計算時間 162 ms</td></tr>
+</tbody></table></div>
+
+<h2 id="lunar">月フライバイ plan_lunar_flyby(id, peri_alt)</h2>
+<p>地球周回軌道から月遷移軌道（TLI）への噴射を 1 回計画し、月面から <code>peri_alt</code> km（ミッションでは 5000 km）の高さをかすめるようにします。</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 620 260" width="620" role="img" aria-label="月フライバイの狙いの点">
+  <defs><marker id="mm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="fill-ink"/></marker>
+  <marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="fill-brn"/></marker></defs>
+  <circle cx="360" cy="130" r="34" class="fill-panel ink"/>
+  <text x="360" y="135" font-size="13" text-anchor="middle">月</text>
+  <line x1="360" y1="130" x2="360" y2="40" class="ink" stroke-width="1.6" marker-end="url(#mm)"/>
+  <text x="368" y="48" font-size="12.5">月の公転速度 v<tspan font-size="10" dy="3">M</tspan></text>
+  <circle cx="360" cy="224" r="5" class="fill-brn"/>
+  <line x1="360" y1="130" x2="360" y2="224" class="brn" stroke-dasharray="3 3"/>
+  <text x="370" y="196" font-size="13" class="b">b</text>
+  <text x="372" y="244" font-size="12.5" class="b">狙いの点 = r<tspan font-size="10" dy="3">M</tspan><tspan dy="-3"> − v̂</tspan><tspan font-size="10" dy="3">M</tspan><tspan dy="-3"> · b（月の後ろ側）</tspan></text>
+  <path d="M 60 250 C 200 240, 300 236, 352 200 C 380 180, 420 165, 600 200" class="acc" stroke-width="2"/>
+  <text x="70" y="232" font-size="12.5" class="a">地球から</text>
+  <text x="508" y="226" font-size="12.5" class="a">エネルギーが増えて外へ</text>
+</svg>
+</div>
+<figcaption>月の進行方向の<strong>後ろ側</strong>を通過すると、月の重力で引っ張られ、地球に対するエネルギーが増えます（スイングバイ）。模式図です。</figcaption>
+</figure>
+
+<h3>重力による収束を見込む</h3>
+<p>月の重力に引き寄せられるので、実際の最接近距離 \(r_p\) は狙いのずれ（衝突パラメータ）\(b\) より小さくなります。双曲線軌道の関係式は次のとおりです。</p>
+<div class="eq">\[ b = r_p\sqrt{1 + \frac{2\mu_\mathrm{M}}{r_p\,v_\infty^2}} \]</div>
+<p>\(r_p = 1737 + 5000\) km、月に対する接近速度 \(v_\infty \approx\) 0.8〜0.9 km/s のとき、\(b/r_p\) は 1.67〜1.81 になります。コードでは初期値を \(b = 1.7\,(R_\mathrm{M} + h_p)\) にしています。</p>
+
+<h3>手順</h3>
+<ol>
+  <li><strong>格子で探す。</strong> 出発時刻を 1 周の中で 36 通り（\(t_\text{now} + 120 + jP/36\)）、飛行時間を 3・3.5・4・4.5・5 日の 5 通り試します。各組み合わせで、二体伝播（地球の重力だけ）で狙いの点に届く噴射を <code>shoot</code> で解きます。初期値は順行 3.1 km/s、tol = 1 km です。最も Δv の小さい組み合わせを選びます。</li>
+  <li><strong>月の重力を入れて確かめる。</strong> 選んだ噴射を置いた一時的な <code>Sim</code> で、月の重力を含む実際の伝播をし、<code>encounters</code> で最接近距離 \(d\) を求めます。</li>
+  <li><strong>狙いのずれを調整する。</strong> \(|d - r_p| &lt; 600\) km なら終わりです。そうでなければ \(b \leftarrow b\,(r_p/\max(d, 200))^{0.8}\) と調整し、二体で解き直します。最大 5 回繰り返します。最接近が 20 万 km を超える（月に届いていない）場合は、調整をやめます。</li>
+</ol>
+<p>TLI の Δv の目安は、高度 250 km の円軌道から遠地点 384 400 km の楕円へ移る値で、vis-viva から 3.12 km/s です。この楕円の半周は 4.98 日なので、飛行時間の格子を 3〜5 日にしています。テスト <code>lunar_flyby_targeting</code> では、Δv が 3.25 km/s 未満、月面からの最接近高度が 500〜10 000 km になることを確かめています。</p>
+<div class="note"><span class="tag">月は動く</span>
+<p>二体の段階でも、狙いの点は「到着時刻での月の位置」です。月は 1 日に約 13° 進むので、出発時刻を変えると必要な噴射の向きも変わります。1 周の中で 36 通りの出発時刻を試すのはそのためです。</p>
+</div>
+
+<h2 id="deorbit">狙ったデオービット plan_deorbit(id, dv, lat, lon, window)</h2>
+<p>逆噴射の量を固定し（ミッションでは 0.18 km/s）、噴射する時刻を変えて、落下点が目標の地点に最も近くなる時刻を探します。</p>
+<ol>
+  <li>噴射の時刻 \(t_1\) を、60 秒後から <code>window</code>（ミッションでは 1 日）まで、\(P/16\) 刻みで試します。</li>
+  <li>それぞれ、逆行 \(-\Delta v\) を加えた複製を 30 秒刻みで最大 2 周伝播し、落下の境界（大気抵抗ありなら 80 km）を下回った時点を落下点とします。</li>
+  <li>落下点を ECEF に変換し、目標地点との中心角に \(R_\oplus\) を掛けて大圏距離を求めます。</li>
+  <li>最も近い \(t_1\) に、逆行のノードを 1 つ置きます。予測した外れの距離も返し、トースト「予測落下点はネモから約 ○ km」に使います。</li>
+</ol>
+<p>理論上は、高度 650 km の円軌道の近地点を 80 km まで下げるのに必要な逆噴射は 161 m/s です。0.18 km/s にしているのは、少し深く突っ込ませ、1 周以内に確実に落とすためです。噴射の時刻を P/16（約 6 分）ずらすと、落下点は約 2500 km 動きます。さらに地球の自転で、1 周ごとに落下点が西へ約 24° 移ります。この 2 つを組み合わせれば、1 日の中で目標の近くに落とせる時刻が見つかります。テスト <code>deorbit_targets_point_nemo</code> では、ポイント・ネモ（48.88°S, 123.39°W）からの外れが 3000 km 未満になることを確かめています。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

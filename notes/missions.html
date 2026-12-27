@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>ミッションと判定 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">07 · Missions</p>
+  <h1>ミッションと判定</h1>
+  <p class="lede">6 つのミッションについて、初期の配置・使う伝播方法・成功と失敗の条件・星の数の基準を説明します。説明文に出てくる「約 ○ km/s」の目安が、どの式から出てくるのかもあわせて示します。</p>
+  <div class="src"><code>app/…/game/Missions.kt</code></div>
+</header>
+
+<h2 id="frame">判定のしくみ</h2>
+<ul>
+  <li><strong>判定のタイミング。</strong> 各ミッションの <code>update(c, frame)</code> は、毎フレーム GL スレッドから呼ばれます。判定に使うのは、そのフレームの位置・速度（<code>FrameData</code>）と、<code>simInfo</code> で取得した軌道要素・累計 Δv です。</li>
+  <li><strong>表示の更新。</strong> 画面の表示（目標の達成状況・Δv のメーター・ナビの吹き出し）は、150 ms ごとに UI スレッドへ送ります。</li>
+  <li><strong>Δv の予算。</strong> 累計 Δv が予算を超えた時点で失敗です（\(10^{-6}\) km/s の余裕あり）。</li>
+  <li><strong>おまかせの制限。</strong> ナビの「おまかせ」で噴射を計画した場合、成功しても ★2 が上限です。</li>
+  <li><strong>記録。</strong> 最高の星の数を <code>SharedPreferences("progress")</code> に保存します。</li>
+  <li><strong>毎フレーム判定の注意。</strong> 距離による判定（捕獲・接近・月の重力圏）は毎フレームの位置で行います。そのため、すれ違いを見逃さないように、ミッションごとにワープの上限（<code>maxWarp</code>）を設けています（04 章）。</li>
+</ul>
+
+<h2 id="first">はじめての打ち上げ</h2>
+<dl class="params">
+  <dt>配置</dt><dd>ISS（TLE / SGP4）だけ。打ち上げ設計画面から始まる。</dd>
+  <dt>伝播</dt><dd>投入後の自機は Kepler。</dd>
+  <dt>成功</dt><dd>投入後、近地点高度が 100 km を超えた時点で成功。設計画面の近地点高度は 150〜3000 km に制限されています。判定を 150 km より低い 100 km にしているのは、ちょうど 150 km で投入したときに数値誤差で 150 km をわずかに下回っても、成功と判定するためです。投入後は落下判定のない Kepler 伝播になるので、実際には失敗の分岐（「近地点高度を 150 km 以上に！」）には入りません。</dd>
+  <dt>★</dt><dd>次の 3 つのうち、達成した数。
+    <ul>
+      <li>軌道に乗る（近地点 &gt; 100 km）。</li>
+      <li>近地点 300〜500 km・遠地点 520 km 未満・e &lt; 0.01。</li>
+      <li>傾斜角が 51.63° ± 1°。</li>
+    </ul>
+  </dd>
+</dl>
+<p>傾斜角の条件は、05 章の \(\cos i = \cos\varphi\sin\mathrm{Az}\) で決まります。プレセツク（62.9°N）からは届きません。</p>
+
+<h2 id="geo">静止軌道へ</h2>
+<dl class="params">
+  <dt>配置</dt><dd>高度 300 km・傾斜角 0° の円軌道（Kepler）。目標の静止軌道（半径 42 164 km）の輪を表示する。</dd>
+  <dt>予算</dt><dd>4.6 km/s。マヌーバ画面のワンタップ「ホーマン」は使えない（<code>allowHohmann = false</code>）。ナビのおまかせでは使える。</dd>
+  <dt>成功</dt><dd>遠地点 &gt; 35 500 km かつ a = 42 164 ± 250 km・e &lt; 0.01。</dd>
+  <dt>★</dt><dd>Δv ≤ 4.0 km/s で ★3、≤ 4.3 km/s で ★2、それ以上は ★1。</dd>
+</dl>
+<p>目安の「約 +2.43 km/s」「約 1.47 km/s」「理想値 3.89 km/s」は、05 章のホーマン遷移の式から出る値です。★3 の基準は、理想値に約 110 m/s の余裕を持たせたものです。</p>
+
+<h2 id="deorbit">デオービット</h2>
+<dl class="params">
+  <dt>配置</dt><dd>高度 650 km・傾斜角 55°・Ω 30° の円軌道。数値積分で、大気抵抗あり（B = 0.02 m²/kg）。ポイント・ネモ（48.88°S, 123.39°W）に印を表示する。</dd>
+  <dt>予算</dt><dd>0.35 km/s。</dd>
+  <dt>成功</dt><dd>再突入（高度 80 km を下回る）した時点で成功。</dd>
+  <dt>★</dt><dd>次の 3 つのうち、達成した数。
+    <ul>
+      <li>再突入した。</li>
+      <li>Δv ≤ 200 m/s。</li>
+      <li>落下点がポイント・ネモから 3000 km 以内（大圏距離）。</li>
+    </ul>
+  </dd>
+</dl>
+<p>落下点は、<code>onLost</code> の時点で <code>simInfo</code> が返す緯度・経度で判定し、球面三角法の余弦定理で距離を求めます。再突入した衛星については、<code>simInfo</code> は再突入した位置を、<strong>再突入した時刻</strong>（<code>last_t</code>）の地球の回転角で緯度・経度に変換します。そのため、ワープの倍率によらず落下点は正確です。</p>
+<div class="eq">\[ d = R_\oplus\arccos\bigl(\sin\varphi_1\sin\varphi_2 + \cos\varphi_1\cos\varphi_2\cos(\lambda_2-\lambda_1)\bigr) \]</div>
+<p>目安の「約 170 m/s」は、近地点を 80 km まで下げる 161 m/s（下式）に少し余裕を足した値です。</p>
+<div class="eq">\[ \Delta v = \sqrt{\frac{\mu}{r_1}} - \sqrt{\mu\left(\frac{2}{r_1} - \frac{2}{r_1 + r_p}\right)},\quad r_1 = R_\oplus + 650,\ r_p = R_\oplus + 80 \ \Rightarrow\ 0.161\ \text{km/s} \]</div>
+
+<h2 id="debris">デブリ回収</h2>
+<dl class="params">
+  <dt>配置</dt><dd>回収機は高度 550 km・傾斜角 53°・Ω 40° の円軌道（Kepler）。デブリ 4 機も Kepler で、回収機からの差は下の表のとおり。</dd>
+  <dt>予算</dt><dd>0.6 km/s。ワープの上限は 10 000 倍。</dd>
+  <dt>捕獲</dt><dd>距離 10 km 以内かつ相対速度 50 m/s 以下で捕獲。捕獲したデブリを消し、残っているノード（速度合わせの噴射の前に捕まえた場合など）も消す。</dd>
+  <dt>成功</dt><dd>4 機すべてを捕獲する。</dd>
+  <dt>★</dt><dd>Δv ≤ 0.30 km/s で ★3、≤ 0.45 km/s で ★2、それ以上は ★1。</dd>
+</dl>
+<div class="tbl"><table>
+<thead><tr><th>名前</th><th class="num">高度差</th><th class="num">位相</th><th class="num">Δi</th><th class="num">ΔΩ</th><th class="num">e</th></tr></thead>
+<tbody>
+<tr><td>COSMOS 2251 DEB</td><td class="num">+8 km</td><td class="num">+12°</td><td class="num">0</td><td class="num">0</td><td class="num">0</td></tr>
+<tr><td>FENGYUN 1C DEB</td><td class="num">−25 km</td><td class="num">−20°</td><td class="num">+0.03°</td><td class="num">0</td><td class="num">0.0008</td></tr>
+<tr><td>IRIDIUM 33 DEB</td><td class="num">+40 km</td><td class="num">+35°</td><td class="num">0</td><td class="num">+0.05°</td><td class="num">0.0015</td></tr>
+<tr><td>SL-8 R/B DEB</td><td class="num">−12 km</td><td class="num">+70°</td><td class="num">+0.02°</td><td class="num">−0.03°</td><td class="num">0.0005</td></tr>
+</tbody></table></div>
+<p>説明文の「低い軌道ほど速く回る」は、ケプラーの第 3 法則 \(n = \sqrt{\mu/a^3}\) のことです。高度差 \(\Delta a\) があると、平均運動の差は \(\Delta n \approx -\tfrac32 n\,\Delta a/a\) になり、1 周あたりの位相のずれは \(3\pi\,\Delta a/a\) です。高度差 25 km なら 1 周で約 1.9° です。</p>
+<p>面のずれ（Δi、ΔΩ）を直すのには、高度を変えるよりはるかに多くの Δv が要ります。傾斜角を 0.03° 変えるには \(2v\sin(\Delta i/2) \approx 4\) m/s かかります。06 章のランデブー計画は、これも含めて 4 機で合計 111 m/s で回収します。</p>
+
+<h2 id="lunar">月フライバイ</h2>
+<dl class="params">
+  <dt>配置</dt><dd>月の公転面内、高度 250 km の円軌道。月の方向から −150°（月が 150° 先行）の位置から始める。数値積分で月の重力あり（<code>F_MOON</code>）。ターゲットは月。</dd>
+  <dt>予算</dt><dd>3.6 km/s。ワープの上限は 10 000 倍。</dd>
+  <dt>判定</dt><dd>毎フレーム月までの距離を測り、最小値を記録する。<br>月の重力圏（66 000 km）に入ったあと 70 000 km より外に出たら成功。月面に衝突（距離 &lt; 1737.4 km）した場合は「ルナ・インパクター」として ★1 の成功。</dd>
+  <dt>★</dt><dd>★1 を基本に、最接近高度が月面から 10 000 km 以内なら +1。さらに Δv ≤ 3.25 km/s なら +1。</dd>
+</dl>
+<div class="note"><span class="tag">フレームの間も見る</span><p>ワープの上限は 10 000 倍です。そのうえで、最接近距離はフレームごとの点の距離ではなく、「前のフレームから今のフレームまで、月に対する相対位置を直線で結んだ線分」と月の中心との最短距離で測ります。1 フレームの間に月のすぐ近くを通り過ぎても、最接近と衝突（距離 &lt; 1737.4 km）を見逃しません。</p></div>
+<h3>66 000 km の由来</h3>
+<p>重力圏（ラプラスの影響圏）の半径は、地球と月の距離 \(a_\mathrm{M}\) と質量比で決まります。</p>
+<div class="eq">\[ r_\text{SOI} = a_\mathrm{M}\left(\frac{m_\mathrm{M}}{m_\oplus}\right)^{2/5} = 384\,400 \times (0.0123)^{0.4} \approx 66\,000\ \text{km} \]</div>
+<h3>「月を 120° ほど先行させて」の由来</h3>
+<p>TLI の軌道は約 5 日で遠地点に着き、その間に宇宙機は約 180° 進みます。月は 1 日に約 13.2° 進むので、5 日では約 66° です。遠地点で月と出会うには、出発時に月が \(180^\circ - 66^\circ \approx 114^\circ\) ほど先にいればよいことになります。飛行時間を短く（速く）すると、必要な先行角は大きくなります。初期配置の 150° 先行は、自機が 1 周する（約 90 分）間に月はほとんど動かないので、最初の 1 周のどこかで必ず窓が来るようにした値です。</p>
+
+<h2 id="iss">ISS ランデブー</h2>
+<dl class="params">
+  <dt>配置</dt><dd>ISS は TLE / SGP4。自機は ISS の要素から作る：半径 = ISS の近地点半径 − 30 km の円軌道、i・Ω・ω は同じ、ν は 3° 後方。数値積分で J2 あり。</dd>
+  <dt>予算</dt><dd>0.25 km/s。ワープの上限は 10 000 倍。</dd>
+  <dt>成功</dt><dd>距離 5 km 以内かつ相対速度 20 m/s 以下。</dd>
+  <dt>★</dt><dd>Δv ≤ 120 m/s で ★3、≤ 180 m/s で ★2、それ以上は ★1。</dd>
+</dl>
+<p>目安の「順行に約 9 m/s」は、30 km 上へのホーマン遷移の 1 回目の噴射量です。2 回目も同じくらいなので、理想は合計約 17 m/s です（06 章の自動計画では 17.6 m/s）。</p>
+<div class="eq">\[ \Delta v_1 \approx \frac{v}{4}\frac{\Delta r}{r} = \frac{7.67}{4}\cdot\frac{30}{6793} \approx 0.0085\ \text{km/s} \]</div>
+<p>ISS は SGP4（大気抵抗・J2〜J4 を含む）、自機は J2 だけの数値積分なので、2 機の軌道はゆっくり離れていきます。このミッションでは、そのずれも計画の中で吸収する必要があります（06 章の段階 3）。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

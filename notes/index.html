@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Amanozyaku 軌道力学ノート</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">00 · Overview</p>
+  <h1>Amanozyaku 軌道力学ノート</h1>
+  <p class="lede">Amanozyaku は、衛星の軌道を 3D で動かして遊ぶ Android アプリです。この文書は、アプリの中で行っている計算を、ソースコードに沿って一つずつ説明します。数式・定数・閾値・アルゴリズムの手順は、すべて実装と同じ値で書いています。</p>
+  <div class="src"><code>core/src/*.rs</code><code>app/src/main/java/dev/kidou/orbit/**</code></div>
+</header>
+
+<h2 id="layers">処理の層</h2>
+<p>軌道力学の計算はすべて Rust のコア（<code>core/</code>）で行います。Kotlin 側は、画面の操作を受け取ってコアを呼び、返ってきた位置を OpenGL ES 3.0 で描くだけです。両者は JNI でつながっていて、やりとりは <code>double[]</code> の配列に限っています。</p>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 680 380" width="680" role="img" aria-label="アプリの層構成">
+  <g font-size="13">
+    <rect x="20" y="20" width="640" height="96" rx="10" class="fill-bg mut"/>
+    <text x="36" y="44" font-weight="600">Kotlin / Android</text>
+    <rect x="36" y="56" width="140" height="44" rx="6" class="acc"/><text x="106" y="83" text-anchor="middle">Compose UI</text>
+    <rect x="192" y="56" width="150" height="44" rx="6" class="acc"/><text x="267" y="83" text-anchor="middle">Missions.kt</text>
+    <rect x="358" y="56" width="150" height="44" rx="6" class="acc"/><text x="433" y="83" text-anchor="middle">SimController</text>
+    <rect x="524" y="56" width="120" height="44" rx="6" class="acc"/><text x="584" y="83" text-anchor="middle">OrbitRenderer</text>
+
+    <rect x="20" y="146" width="640" height="38" rx="8" class="fill-panel mut"/>
+    <text x="340" y="170" text-anchor="middle" class="mono" font-size="12.5">OrbitCore (JNI) — Mutex&lt;Sim&gt; のハンドル · double[] で受け渡し · panic は境界で捕捉</text>
+
+    <rect x="20" y="214" width="640" height="146" rx="10" class="fill-bg mut"/>
+    <text x="36" y="238" font-weight="600">Rust core</text>
+    <rect x="36" y="250" width="186" height="42" rx="6" class="ink"/><text x="129" y="276" text-anchor="middle" class="mono" font-size="12">sim.rs  Sim / Sat / Node</text>
+    <rect x="238" y="250" width="186" height="42" rx="6" class="ink"/><text x="331" y="276" text-anchor="middle" class="mono" font-size="12">plan.rs  ナビの計画</text>
+    <rect x="440" y="250" width="204" height="42" rx="6" class="ink"/><text x="542" y="276" text-anchor="middle" class="mono" font-size="12">launch.rs  上昇軌道</text>
+    <rect x="36" y="304" width="146" height="42" rx="6" class="ink"/><text x="109" y="330" text-anchor="middle" class="mono" font-size="12">kepler.rs</text>
+    <rect x="194" y="304" width="146" height="42" rx="6" class="ink"/><text x="267" y="330" text-anchor="middle" class="mono" font-size="12">numeric.rs</text>
+    <rect x="352" y="304" width="146" height="42" rx="6" class="ink"/><text x="425" y="330" text-anchor="middle" class="mono" font-size="12">sgp4 crate</text>
+    <rect x="510" y="304" width="134" height="42" rx="6" class="ink"/><text x="577" y="330" text-anchor="middle" class="mono" font-size="12">astro.rs</text>
+  </g>
+  <g class="mut" stroke-width="1.4">
+    <line x1="433" y1="100" x2="433" y2="146"/><line x1="267" y1="100" x2="267" y2="146"/><line x1="584" y1="100" x2="584" y2="146"/>
+    <line x1="340" y1="184" x2="340" y2="214"/>
+  </g>
+</svg>
+</div>
+<figcaption>Kotlin 側は状態を持たない「表示係」です。衛星・噴射ノード・時刻はすべて Rust の <code>Sim</code> が持っています。JNI のハンドルは <code>Mutex&lt;Sim&gt;</code> へのポインタなので、GL スレッドと UI スレッドから同時に呼ばれても処理は直列になります。</figcaption>
+</figure>
+
+<h2 id="frame">1 フレームで起きること</h2>
+<p>描画のたびに、GL スレッドで <code>SimController.tick(dtReal)</code> が呼ばれます。中身は次の順番です。</p>
+<ol>
+  <li><strong>時刻を進める。</strong> 実時間の経過 <code>dtReal</code> を 0〜0.1 秒に制限し、ワープ倍率を掛けて <code>simAdvance(newT)</code> を呼びます。ミッションには倍率の上限 <code>maxWarp</code> があります。打ち上げ中は倍率を固定します（カウントダウン中は 1 倍、上昇中は 40 倍）。</li>
+  <li><strong>コアの中で各衛星を伝播する。</strong> 期限が来た噴射ノードを実行し、地表や大気に落ちていないかを調べます（<a href="sim.html">04 章</a>）。</li>
+  <li><strong>全衛星の位置と速度を受け取る。</strong> <code>simStates</code> が衛星ごとに 9 個の値 <code>[id, status, mode, x, y, z, vx, vy, vz]</code> を返します。描画用に単位を 1000 km に変換します。</li>
+  <li><strong>イベントを処理する。</strong> 噴射完了・墜落・再突入のイベントから、エフェクトとトーストを出します。</li>
+  <li><strong>予測線を更新する。</strong> 選択中の衛星は 200 ms ごとに 1600 点、それ以外は 3 秒ごとに 320 点で予測します。1 フレームで予測する衛星は最大 24 機です。</li>
+  <li><strong>最接近を探す。</strong> ターゲットが設定されていれば、500 ms ごとに再計算します。</li>
+  <li><strong>ミッションを判定する。</strong> <code>mission.update(frame)</code> がその時点の状態で成功・失敗を判定します（<a href="missions.html">07 章</a>）。</li>
+</ol>
+
+<h2 id="units">単位と定数</h2>
+<p>コアの単位は <strong>km・秒・kg</strong> です。角度は内部ではラジアンで持ち、JNI の境界で度に変換します。時刻は UNIX 秒（1970-01-01 UTC からの経過秒）で統一しています。</p>
+<div class="tbl"><table>
+<thead><tr><th>定数</th><th class="num">値</th><th>意味</th></tr></thead>
+<tbody>
+<tr><td><code>MU_EARTH</code></td><td class="num">398 600.4418 km³/s²</td><td>地球の重力定数 GM</td></tr>
+<tr><td><code>MU_MOON</code></td><td class="num">4 902.800 066 km³/s²</td><td>月の重力定数</td></tr>
+<tr><td><code>MU_SUN</code></td><td class="num">1.327 124 400 18×10¹¹ km³/s²</td><td>太陽の重力定数</td></tr>
+<tr><td><code>R_EARTH</code></td><td class="num">6 378.137 km</td><td>地球の赤道半径（WGS-84）。高度計算では地球を球として扱う</td></tr>
+<tr><td><code>R_MOON</code></td><td class="num">1 737.4 km</td><td>月の平均半径</td></tr>
+<tr><td><code>J2</code></td><td class="num">1.082 626 68×10⁻³</td><td>地球の扁平による重力の 2 次帯球係数</td></tr>
+<tr><td><code>OMEGA_EARTH</code></td><td class="num">7.292 115 146 7×10⁻⁵ rad/s</td><td>地球の自転角速度。大気の共回転に使う</td></tr>
+<tr><td><code>AU</code></td><td class="num">149 597 870.7 km</td><td>天文単位</td></tr>
+<tr><td><code>J2000_UNIX</code></td><td class="num">946 728 000 s</td><td>J2000.0（2000-01-01 12:00 UTC）の UNIX 時刻。TT と UTC の差は無視</td></tr>
+<tr><td><code>REENTRY_ALT</code></td><td class="num">80 km</td><td>大気抵抗が有効な衛星が「燃え尽きた」とみなす高度</td></tr>
+</tbody></table></div>
+<p>描画では 1 単位を 1000 km とします（<code>KM_TO_U = 1/1000</code>）。地球の半径は 6.378 単位で、ちょうど OpenGL の <code>float</code> で扱いやすい大きさです。</p>
+
+<h2 id="props">3 種類の伝播方法</h2>
+<p>衛星ごとに、どの方法で将来の位置を計算するか（<code>Prop</code>）を選べます。</p>
+<div class="tbl"><table>
+<thead><tr><th>モード</th><th>中身</th><th>使う場面</th></tr></thead>
+<tbody>
+<tr><td><code>MODE_SGP4</code></td><td>TLE を SGP4 で伝播（<code>sgp4</code> クレート）</td><td>CelesTrak から読み込んだ実在の衛星。<strong>噴射した時点で使えなくなる</strong></td></tr>
+<tr><td><code>MODE_KEPLER</code></td><td>二体問題の解析解（普遍変数）</td><td>摂動なしの理想的な軌道。速く、どれだけ先の時刻でも誤差がたまらない</td></tr>
+<tr><td><code>MODE_NUMERIC</code></td><td>Dormand–Prince 5(4) による数値積分。J2・月・太陽・大気抵抗を個別に ON/OFF</td><td>デオービット（大気抵抗）、月フライバイ（月の重力）、ISS ランデブー（J2）</td></tr>
+</tbody></table></div>
+<p>噴射すると、その瞬間の状態を起点にして伝播方法を作り直します（<code>Prop::anchored</code>）。摂動フラグがなければ Kepler、あれば数値積分になります。SGP4 の衛星は摂動フラグを持たないので、噴射後は Kepler 伝播に切り替わります。</p>
+
+<h2 id="chapters">章立て</h2>
+<div class="cards" id="chapter-cards"></div>
+
+<div class="note"><span class="tag">読み方</span>
+<p>各章の冒頭に、その章が対象とするソースファイルを書いています。関数名は <code>モジュール::関数</code> の形で示します（例: <code>kepler::propagate</code>）。行番号は変わりやすいので書いていません。</p>
+</div>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

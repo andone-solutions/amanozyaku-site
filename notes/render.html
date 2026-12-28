@@ -42,6 +42,14 @@
 <p>予測線の各点を、<strong>その点の時刻の GMST</strong> で ECEF に変換し、半径 \(1.0025R_\oplus\) の球面へ縮めて描きます。</p>
 <div class="eq">\[ \mathbf g_k = 1.0025\,R_\oplus\,\frac{R_z(-\theta_\text{GMST}(t_k))\,\mathbf r_k}{|\mathbf r_k|} \]</div>
 <p>描画するときは、この線全体を地球と一緒に現在の GMST だけ回します。地球の自転が反映されるので、1 周ごとに軌跡が西へずれていく様子が出ます（LEO では 1 周で約 24°）。線は未来へ行くほど薄く描きます。</p>
+<h3>地表軌跡マップ</h3>
+<p>「地図」ボタンで、同じ予測線を正距円筒図法の世界地図に描きます（<code>GroundTrack.kt</code>、<code>GroundMap.kt</code>）。範囲は 3 周または 1 恒星日で、噴射した後の軌跡はオレンジです。経度 180° をまたぐ所では線を切り、両端の緯度を補間します。夜の側の境界は、太陽直下点の緯度 \(\delta_\odot\)・経度 \(\lambda_\odot\) から求めます。</p>
+<div class="eq">\[ \tan\varphi = -\frac{\cos(\lambda - \lambda_\odot)}{\tan\delta_\odot} \]</div>
+
+<h2 id="areas">面積速度の法則</h2>
+<p>「面積」ボタンで、選んだ衛星の楕円軌道を、近地点から<strong>同じ時間ごと</strong>に 12 個へ切り分けて塗ります（<code>EqualAreas.kt</code>）。切れ目 \(k\) の離心近点角は、ケプラー方程式を二分法で解いて求めます。</p>
+<div class="eq">\[ E_k - e\sin E_k = \frac{2\pi k}{12} \]</div>
+<p>ケプラーの第 2 法則から、12 個の面積はどれも楕円の 1/12 になります。いま通っている 1 切れはオレンジです。脱出軌道には周期がないので表示しません。J2 や大気抵抗のある軌道では、その瞬間の軌道要素の楕円を使います。</p>
 
 <h2 id="pov">衛星視点のカメラ</h2>
 <p>衛星視点（POV）のカメラでは、「水平線」ボタンで、カメラを見かけの水平線の少し下に向けます。高度 \(h\) から見た水平線は、局所的な水平面より次の角度だけ下にあります。</p>
@@ -57,18 +65,20 @@
 <tr><td>地球の形</td><td>高度と緯度は球で計算する。重力は J2 まで</td><td>高緯度で高度が最大 21 km 低く出る。地心緯度と測地緯度の差は最大 0.19°</td></tr>
 <tr><td>極運動</td><td>考えない</td><td>地表で 10 m 程度</td></tr>
 <tr><td>太陽の暦</td><td>天文年鑑の低精度式</td><td>約 0.01°</td></tr>
-<tr><td>月の暦</td><td>主な項だけの三角級数。速度は中心差分</td><td>黄経で約 0.3°、距離で約 1 200 km</td></tr>
-<tr><td>大気</td><td>太陽活動によらない指数大気（Vallado 表 8-4）</td><td>実際の密度は数倍変わるので、寿命の予測は大まかな目安</td></tr>
+<tr><td>月の暦</td><td>主な項だけの三角級数。速度は中心差分</td><td>方向で最大約 0.4°、距離で最大約 1 200 km</td></tr>
+<tr><td>大気</td><td>太陽活動によらない指数大気（Vallado 表 8-4）</td><td>太陽活動が低い時期は最大約 9 倍濃く、高い時期は約 1/6 まで薄い。寿命の予測は大まかな目安</td></tr>
 <tr><td>噴射</td><td>瞬間噴射。推力の大きさ・質量の変化・燃焼時間は扱わない</td><td>大きな噴射（TLI など）では、実際の有限燃焼より Δv が少なめになる</td></tr>
-<tr><td>打ち上げ</td><td>幾何的な上昇経路。打ち上げの Δv は数えない</td><td>傾斜角は自転を含めて正しく決まるが、東向きに打っても得にならない</td></tr>
+<tr><td>打ち上げ</td><td>幾何的な上昇経路。打ち上げの Δv は数えない</td><td>傾斜角は自転を含めて決まる（真東への打ち上げで約 0.1° 小さい）。東向きに打っても Δv の得にはならない</td></tr>
 <tr><td>月</td><td>暦で位置を求めるだけで、伝播はしない。衛星を引くのは <code>F_MOON</code> が有効なときだけ</td><td>月の周回軌道は扱えない（月との衝突は月フライバイのミッションだけで判定）</td></tr>
 <tr><td>SGP4 と数値積分の混在</td><td>ISS は SGP4、自機は J2 の数値積分</td><td>モデルの違いで、1 日で km 単位ずれることがある</td></tr>
 <tr><td>距離による判定</td><td>デブリ・ISS は毎フレームの位置、月はフレーム間の線分で判定する</td><td>デブリ・ISS・月フライバイのミッションはワープの上限 10 000 倍で見逃しを防いでいる</td></tr>
 <tr><td>影</td><td>円柱の影。半影なし</td><td>影の出入りの時刻で数秒程度</td></tr>
 </tbody></table></div>
 
+<p>外部のツールと比べて測った誤差は、09 章にまとめています。</p>
+
 <h2 id="tests">検証：コアのテスト</h2>
-<p><code>cd core &amp;&amp; cargo test --release</code> で、次の 24 件のテストがすべて通ることを確認しています（2026-12-27）。</p>
+<p><code>cd core &amp;&amp; cargo test --release</code> で、次の 27 件のテストがすべて通ることを確認しています（2026-12-28）。</p>
 <div class="tbl"><table>
 <thead><tr><th>テスト</th><th>確かめていること</th></tr></thead>
 <tbody>
@@ -76,19 +86,15 @@
 <tr><td><code>kepler::full_period_returns</code></td><td>e = 0.74 の軌道を 1 周期伝播すると 1 m 以内で戻る。分割して伝播しても同じ</td></tr>
 <tr><td><code>kepler::hyperbolic_energy_conserved</code></td><td>双曲線軌道を ±5 万秒伝播しても、エネルギーと角運動量が保たれる</td></tr>
 <tr><td><code>numeric::matches_kepler_without_perturbations</code></td><td>摂動なしの DP5(4) が、3 周後に解析解と 50 m 以内で一致する</td></tr>
-<tr><td><code>numeric::j2_regresses_node</code></td><td>傾斜角 98.2° の軌道で、Ω が 1 日に 0.8〜1.2° 進む</td></tr>
-<tr><td><code>numeric::drag_decays</code></td><td>高度 250 km の軌道が、大気抵抗で 1 日に 1 km 以上下がる</td></tr>
-<tr><td><code>astro::sun_at_june_solstice_north</code></td><td>夏至の太陽の赤緯が 23.44° ± 0.1°</td></tr>
-<tr><td><code>astro::moon_distance_reasonable</code></td><td>30 日分の月の距離が 355 000〜408 000 km</td></tr>
 <tr><td><code>launch::launch_from_tanegashima</code></td><td>傾斜角が発射場の緯度以上・40° 未満、近地点が目標 ± 5 km、経路の始点が発射場</td></tr>
-<tr><td><code>launch::polar_launch</code></td><td>真南に打ち上げると傾斜角 90° ± 5°</td></tr>
 <tr><td><code>sim::plan_helpers</code></td><td>ホーマン遷移で GEO（± 1 km）に着く。円化で e &lt; 10⁻⁶</td></tr>
 <tr><td><code>sim::hohmann_via_nodes</code></td><td>手で置いた 2 つのノードで GEO に着き、予測線の区間とイベントの数が正しい</td></tr>
 <tr><td><code>sim::horizon_covers_orbit_after_last_burn</code></td><td>ノードが 2 つ以上あっても、最後の噴射の後に 1 周分を予測する</td></tr>
 <tr><td><code>sim::replay_rewinds_across_burn</code></td><td>噴射より前の時刻を問い合わせると、噴射前の軌道の位置が返る</td></tr>
 <tr><td><code>sim::crash_detected</code></td><td>遅すぎる衛星が墜落と判定される</td></tr>
+<tr><td><code>sim::crash_detected_when_one_frame_spans_the_perigee</code></td><td>近地点が地下にある細長い軌道を 1 フレームで 1 周させても、地表で墜落と判定される</td></tr>
+<tr><td><code>sim::leaving_a_low_perigee_is_no_crash</code></td><td>地表から離れていく双曲線軌道は、近地点が地下でも墜落にならない</td></tr>
 <tr><td><code>sim::encounter_found</code></td><td>近い 2 機の最接近（30 km 以内）が見つかる</td></tr>
-<tr><td><code>sim::tle_iss_altitude</code></td><td>ISS の TLE から、高度 350〜450 km・傾斜角 51.63° が得られる</td></tr>
 <tr><td><code>sim::lunar_flyby_bends_trajectory</code></td><td>3.13 km/s の TLI を 72 通りの位相で試すと、どれかで月に 3 万 km 以内まで近づく</td></tr>
 <tr><td><code>plan::rendezvous_with_phasing</code></td><td>Kepler 同士のランデブーが 150 m/s 未満で、到着時の距離が 8 km 未満・相対速度が 10 m/s 未満</td></tr>
 <tr><td><code>plan::rendezvous_with_j2_chaser</code></td><td>J2 入りの自機でも、到着時の距離が 5 km 未満</td></tr>
@@ -96,6 +102,13 @@
 <tr><td><code>plan::deorbit_targets_point_nemo</code></td><td>落下点がポイント・ネモから 3000 km 未満</td></tr>
 <tr><td><code>mission_like::debris_sweep_budget</code></td><td>デブリ回収と同じ配置で、4 機合計が 450 m/s 未満（実測 110.8 m/s）</td></tr>
 <tr><td><code>mission_like::iss_like_budget</code></td><td>ISS 型のランデブーが 120 m/s 未満（実測 17.6 m/s）</td></tr>
+<tr><td><code>benchmarks::sgp4_matches_vallado_reference</code></td><td>ISS・モルニヤ・落下直前の Starlink の位置が、Vallado の SGP4 と 1 m 以内で一致する</td></tr>
+<tr><td><code>benchmarks::sun_and_moon_match_jpl_de421</code></td><td>JPL の暦との差が、太陽の方向で 0.01° 未満、月の位置で 2500 km 未満</td></tr>
+<tr><td><code>benchmarks::numeric_propagation_matches_orekit_and_scipy</code></td><td>摂動を入れた 1 日の積分が、Orekit・SciPy と 2 m 以内で一致する</td></tr>
+<tr><td><code>benchmarks::launch_plane_follows_the_velocity_triangle</code></td><td>打ち上げの傾斜角が、自転を含む速度三角形の解と 0.01° 以内で一致する</td></tr>
+<tr><td><code>quiz_facts::braking_catches_up_and_accelerating_falls_behind</code></td><td>クイズ「追いつくには」：減速すると 1 周後に 1 km 未満まで近づき、加速すると離れる</td></tr>
+<tr><td><code>quiz_facts::radial_burn_comes_back_after_one_revolution</code></td><td>クイズ「真上へ噴射」：半周後は 400 km 以上ずれ、1 周後は 30 km 未満に戻る</td></tr>
+<tr><td><code>quiz_facts::drag_speeds_a_satellite_up</code></td><td>クイズ「大気抵抗」：1 日後の速さが 20 m/s 以上増える</td></tr>
 </tbody></table></div>
 
 <div class="pager" id="pager"></div>

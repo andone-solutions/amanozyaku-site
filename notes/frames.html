@@ -87,7 +87,7 @@ r_\odot &= (1.000\,14 - 0.016\,71\cos g - 0.000\,14\cos 2g)\ \text{AU}
 \end{aligned}\]</div>
 <p>太陽の黄緯は 0 とみなし、黄道傾斜角 \(\varepsilon\) だけ \(x\) 軸まわりに回して赤道座標にします。</p>
 <div class="eq">\[ \varepsilon = 23.439\,291^\circ - 0.013\,004\,2^\circ\,T, \qquad \mathbf r_\odot = r_\odot\,(\cos\lambda_\odot,\ \cos\varepsilon\sin\lambda_\odot,\ \sin\varepsilon\sin\lambda_\odot) \]</div>
-<p>精度は約 0.01° です。テスト <code>sun_at_june_solstice_north</code> では、2024 年 6 月 20 日 20:51 UTC（夏至）の太陽の赤緯が 23.44° ± 0.1° に入ることを確かめています。<code>sun_dir</code> はこれを単位ベクトルにしたもので、描画の光源方向と影の判定に使います。</p>
+<p>精度は約 0.01° です。JPL の暦 DE421 と 10 年分を比べた差は、最大 0.0084° でした（09 章）。<code>sun_dir</code> はこれを単位ベクトルにしたもので、描画の光源方向と影の判定に使います。</p>
 
 <h2 id="moon">月の位置</h2>
 <p><code>astro::moon_pos</code> は、月の黄経・黄緯・地平視差を、主な周期項の三角級数で表した式です（天文年鑑の低精度式）。ユリウス世紀 \(T\) を使います。</p>
@@ -106,7 +106,7 @@ r_\odot &= (1.000\,14 - 0.016\,71\cos g - 0.000\,14\cos 2g)\ \text{AU}
   <li>−1.27° は出差（evection）、0.66° は二均差（variation）です。どちらも太陽の摂動によるものです。</li>
   <li>−0.19° は年差です。</li>
 </ul>
-<p>距離は地平視差から \(r_\mathrm{M} = R_\oplus / \sin\pi_\mathrm{M}\) で求めます。黄道座標で位置を作り、\(\varepsilon\) だけ回して赤道座標にします。精度は黄経で約 0.3°、黄緯で約 0.2°、視差で約 0.003°（距離に直すと約 1 200 km）です。テスト <code>moon_distance_reasonable</code> では、30 日分の距離が 355 000〜408 000 km の範囲に入ることを確かめています。</p>
+<p>距離は地平視差から \(r_\mathrm{M} = R_\oplus / \sin\pi_\mathrm{M}\) で求めます。黄道座標で位置を作り、\(\varepsilon\) だけ回して赤道座標にします。精度は黄経で約 0.3°、黄緯で約 0.2°、視差で約 0.003°（距離に直すと約 1 200 km）です。JPL の暦 DE421 と 10 年分を比べると、方向の差は rms 0.11°・最大 0.36°、距離の差は最大 1226 km でした（09 章）。太陽と月の代表的な時刻の値は、テスト <code>sun_and_moon_match_jpl_de421</code> で確かめています。</p>
 <p>月の速度は解析的に微分せず、±60 秒の中心差分で求めます（<code>astro::moon_state</code>）。</p>
 <div class="eq">\[ \mathbf v_\mathrm{M}(t) \approx \frac{\mathbf r_\mathrm{M}(t+60) - \mathbf r_\mathrm{M}(t-60)}{120} \]</div>
 <p>月は「衛星」として伝播するのではなく、毎回この暦の式で直接位置を求めます。重力の計算（03 章）でも、最接近の探索（04 章）でも同じ関数を使います。</p>

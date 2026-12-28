@@ -1,0 +1,51 @@
+name: Sync notes
+
+on:
+  schedule:
+    - cron: "17 18 * * *" # 03:17 JST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: sync-notes
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          HAS_KEY: ${{ secrets.APP_REPO_DEPLOY_KEY != '' }}
+        run: |
+          [ "$HAS_KEY" = true ] || { echo "::error::APP_REPO_DEPLOY_KEY is missing. See README.md"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: andone-solutions/amanozyaku
+          ref: main
+          ssh-key: ${{ secrets.APP_REPO_DEPLOY_KEY }}
+          persist-credentials: false
+          sparse-checkout: docs/orbit-mechanics
+          path: app
+      - run: ./tests/sync-notes.sh
+      - run: ./sync-notes.sh app/docs/orbit-mechanics
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add notes
+          if git diff --cached --quiet; then
+            echo "notes/ is up to date"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Sync notes from the app repo ($(git -C app rev-parse --short HEAD))"
+          git push
+          # A push made with GITHUB_TOKEN is not guaranteed to start a Pages build.
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

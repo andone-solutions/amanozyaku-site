@@ -5,6 +5,9 @@
 set -eu
 SRC="${1:-../../kk0000-kk/amanozyaku/docs/orbit-mechanics}"
 DST="$(dirname "$0")/notes"
+grep -q '^<div class="shell">' "$SRC/index.html" || { echo "no usable index.html in $SRC" >&2; exit 1; }
+# Start empty so that chapters removed from the source disappear here too.
+rm -rf "$DST"
 mkdir -p "$DST"
 for f in "$SRC"/*; do
   case "$(basename "$f")" in

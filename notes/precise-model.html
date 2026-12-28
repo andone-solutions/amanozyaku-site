@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>精密解析：力学モデル — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">10 · Precise models</p>
+  <h1>精密解析：力学モデル</h1>
+  <p class="lede">メインのゲームとは別の「精密解析」モードが、どの力をどのモデルで計算しているかをまとめます。衛星の運用や設計で標準的に使われるモデルを、近似を足さずに実装しました。</p>
+  <div class="src"><code>precise/frames.rs</code><code>precise/ephem.rs</code><code>precise/gravity.rs</code><code>precise/force.rs</code><code>tools/precise/make_data.py</code></div>
+</header>
+
+<h2 id="difference">ゲーム側との違い</h2>
+<p>ゲーム側（00〜08 章）は、毎フレーム多数の衛星を動かすために計算を軽くしています。精密解析は、1 機の軌道を時間をかけて正確に求めます。コードも <code>core/src/precise/</code> に分けてあり、片方を変えてももう片方の結果は変わりません。</p>
+<div class="tbl"><table>
+<thead><tr><th>項目</th><th>ゲーム側</th><th>精密解析</th></tr></thead>
+<tbody>
+<tr><td>地球の重力</td><td>J2 だけ</td><td>EGM2008 の 70 次 70 位まで</td></tr>
+<tr><td>月と太陽の位置</td><td>略算式（月は最大 2300 km の誤差）</td><td>JPL DE440（あてはめ直しの誤差は 1 m 未満）</td></tr>
+<tr><td>地球の向き</td><td>平均恒星時だけ</td><td>歳差・章動・極運動・UT1（IAU 2006/2000A）</td></tr>
+<tr><td>大気</td><td>高度だけで決まる指数関数</td><td>NRLMSISE-00（太陽活動・季節・時刻・緯度）</td></tr>
+<tr><td>太陽輻射圧・潮汐・相対論</td><td>なし</td><td>あり</td></tr>
+<tr><td>積分</td><td>DP5(4)</td><td>DOP853（8 次）、相対許容誤差 10⁻¹³</td></tr>
+<tr><td>噴射</td><td>瞬間</td><td>瞬間、または推力と比推力から決まる長さの噴射</td></tr>
+<tr><td>高度</td><td>球からの距離</td><td>WGS84 の楕円体からの高さ</td></tr>
+</tbody></table></div>
+<h2 id="frames">時刻と座標系</h2>
+<p>運動方程式は <strong>GCRF</strong>（地球中心の慣性座標系）で解きます。地球の重力と大気は地球に固定された <strong>ITRF</strong> で計算し、毎回 GCRF に戻します。</p>
+<div class="eq">\[ \mathbf r_\mathrm{ITRF} = W(x_p, y_p)\; R_3(\mathrm{ERA})\; Q(X, Y, s)^{\mathsf T}\; \mathbf r_\mathrm{GCRF} \]</div>
+<ul>
+  <li><strong>\(Q\)：歳差・章動。</strong> 地球の自転軸の向き \(X, Y\) と原点の位置 \(s\) を、IERS Conventions (2010) の表 5.2a・b・d の全項で計算します。計算が重いので 6 時間ごとの値を求め、間は 3 次式で補間します。</li>
+  <li><strong>ERA：地球の自転角。</strong> UT1 から求めます。UT1 と UTC の差は、IERS の実測値と予報（finals2000A）を同梱しています。</li>
+  <li><strong>\(W\)：極運動。</strong> 自転軸が地面に対して動く分です。同じく実測値と予報を使います。</li>
+</ul>
+<p>軌道要素の入出力は、既定では<strong>真の赤道と春分点（TOD）</strong>で行います。地球の実際の赤道面から測った傾斜角になるため、静止軌道などで直感に合います。GCRF も選べます。TLE は SGP4 の座標系（TEME）で計算してから GCRF に変換します。</p>
+<div class="approx"><span class="tag">限界</span><p>地球の向きの予報は約 1 年先までです。それより先では最後の値を使い続けるため、地表の位置に最大で数百 m の誤差が出ます。結果の画面に警告を出します。対象期間は、天体暦を同梱している 2020〜2045 年です。</p></div>
+
+<h2 id="gravity">地球の重力</h2>
+<p>ポテンシャルを球面調和関数で展開した EGM2008 を、70 次 70 位まで使います。</p>
+<div class="eq">\[ U = \frac{GM}{r}\left[1 + \sum_{n=2}^{70}\sum_{m=0}^{n}\left(\frac{R}{r}\right)^n \bar P_{nm}(\sin\varphi)\left(\bar C_{nm}\cos m\lambda + \bar S_{nm}\sin m\lambda\right)\right] \]</div>
+<p>\(GM = 398\,600.4415\ \mathrm{km^3/s^2}\)、\(R = 6378.1363\ \mathrm{km}\) は、EGM2008 と対になる値です。加速度は、正規化した Cunningham の漸化式で求めます。極の真上でも割り算が 0 にならず、高次でも桁あふれしません。</p>
+
+<h2 id="tides">固体潮汐</h2>
+<p>月と太陽の引力で地球そのものが変形し、重力場がわずかに変わります。IERS Conventions (2010) の 6.2 節に従い、次の 3 つを係数 \(\bar C_{nm}, \bar S_{nm}\) への補正として足します。</p>
+<ul>
+  <li>周波数によらない応答（段階 1、式 6.6 と 6.7）</li>
+  <li>周波数ごとの補正（段階 2、表 6.5a〜c のうち振幅 0.6×10⁻¹² 以上の 26 項）</li>
+  <li>極運動による遠心力の変化（極潮汐、6.4 節。平均極は 2018 年の改訂版）</li>
+</ul>
+
+<h2 id="bodies">月と太陽</h2>
+<p>位置は JPL の数値暦 DE440 です。元のファイルは 100 MB を超えるため、2020〜2045 年の分だけをチェビシェフ多項式にあてはめ直し、0.9 MB にして同梱しています。力は、地球の中心が受ける引力を差し引いた形で計算します。</p>
+<div class="eq">\[ \mathbf a = GM_\mathrm{b}\left(\frac{\mathbf r_\mathrm b - \mathbf r}{|\mathbf r_\mathrm b - \mathbf r|^3} - \frac{\mathbf r_\mathrm b}{|\mathbf r_\mathrm b|^3}\right) \]</div>
+
+<h2 id="drag">大気抵抗</h2>
+<div class="eq">\[ \mathbf a = -\frac{1}{2}\,\rho\,\frac{C_D A}{m}\,|\mathbf v_\mathrm{rel}|\,\mathbf v_\mathrm{rel}, \qquad \mathbf v_\mathrm{rel} = \mathbf v - \vec\omega_\oplus\times\mathbf r \]</div>
+<p>密度 \(\rho\) は NRLMSISE-00 で求めます。太陽電波の強さ F10.7（当日の値と 81 日平均）と地磁気指数 Ap は、計算の期間を通して一定とみなし、画面で入力します。大気は地球と一緒に回るとします。</p>
+<div class="approx"><span class="tag">最大の誤差源</span><p>どの大気モデルも、実際の密度とは 15〜30% ほど違います。加えて、太陽活動の予報も外れます。高度 400 km 前後の数日先の予測では、この誤差がほかのすべての誤差を上回ります。</p></div>
+
+<h2 id="srp">太陽輻射圧と影</h2>
+<p>衛星を、断面積 \(A\) と係数 \(C_R\) を持つ球とみなします。太陽からの距離の 2 乗に反比例し、地球の影では太陽の見えている面積の割合 \(\nu\) を掛けます。</p>
+<div class="eq">\[ \mathbf a = \nu\, P_\odot\, C_R\frac{A}{m}\left(\frac{1\,\mathrm{au}}{d}\right)^2 \hat{\mathbf d} \]</div>
+<p>影は、本影と半影を分けた円錐で計算します。<strong>地球は球ではなく楕円体</strong>として扱います。自転軸の方向に空間を引き伸ばすと、楕円体は球になり、光の直進は保たれます。この変換だけで、影に入る時刻のずれが 4〜7 秒から 0.014 秒以下になりました。</p>
+
+<h2 id="relativity">相対論</h2>
+<p>シュヴァルツシルト項（IERS Conventions (2010) の式 10.12 の第 1 項）を入れています。低軌道で 1 日に約 2.6 m、近地点が低く速いモルニヤ軌道で約 26 m の差になります。</p>
+
+<h2 id="size">どの力がどれだけ効くか</h2>
+<p>1 つだけ省いて計算し、1 日後に位置が何 m ずれるかを調べました。</p>
+<div class="tbl"><table>
+<thead><tr><th>省いたもの</th><th class="num">低軌道 400 km</th><th class="num">太陽同期 700 km</th><th class="num">GPS</th><th class="num">モルニヤ</th><th class="num">静止</th></tr></thead>
+<tbody>
+<tr><td>重力場を 70 次 → 2 次</td><td class="num">5600</td><td class="num">2310</td><td class="num">250</td><td class="num">39500</td><td class="num">31</td></tr>
+<tr><td>重力場を 70 次 → 20 次</td><td class="num">51</td><td class="num">38</td><td class="num">0.0</td><td class="num">1.2</td><td class="num">0.0</td></tr>
+<tr><td>月</td><td class="num">74</td><td class="num">122</td><td class="num">2220</td><td class="num">11400</td><td class="num">6960</td></tr>
+<tr><td>太陽</td><td class="num">28</td><td class="num">28</td><td class="num">671</td><td class="num">4940</td><td class="num">2300</td></tr>
+<tr><td>大気抵抗</td><td class="num">22500</td><td class="num">262</td><td class="num">0</td><td class="num">144</td><td class="num">0</td></tr>
+<tr><td>太陽輻射圧</td><td class="num">3.6</td><td class="num">6.3</td><td class="num">226</td><td class="num">533</td><td class="num">447</td></tr>
+<tr><td>固体潮汐</td><td class="num">31</td><td class="num">35</td><td class="num">0.9</td><td class="num">61</td><td class="num">0.5</td></tr>
+<tr><td>相対論</td><td class="num">2.6</td><td class="num">2.5</td><td class="num">0.4</td><td class="num">26</td><td class="num">0.2</td></tr>
+</tbody></table></div>
+<p>2026-12-26 から 1 日、質量 1000 kg、断面積 10 m²、F10.7 = 150、Ap = 12 のときの値です。低軌道では重力場の次数と大気抵抗が、高い軌道では月・太陽・輻射圧が大きく効きます。画面の「標準 20 次」は、低軌道でも 1 日で約 50 m の差に収まり、計算は約 4 倍速くなります。</p>
+
+<h2 id="missing">入れていない効果</h2>
+<ul>
+  <li>海の潮汐</li>
+  <li>地球が反射・放射する光の圧力、月の影</li>
+  <li>高層大気の風</li>
+  <li>衛星の形と姿勢（太陽電池パネルの向きなど）による抵抗と輻射圧の変化</li>
+</ul>
+<p>実衛星との比較（<a href="precise-validation.html">12 章</a>）で残る差には、これらの影響が含まれます。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

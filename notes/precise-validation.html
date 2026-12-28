@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>精密解析：検証レポート — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">12 · Validation report</p>
+  <h1>精密解析：検証レポート</h1>
+  <p class="lede">精密解析の計算を、NASA の GMAT、宇宙機関で使われる Orekit、各モデルの公式実装、そして実際の衛星の精密な軌道と比べました。計算どうしの差は多くの条件で mm〜m で、差が残るところは原因を調べました。</p>
+  <div class="src"><code>tools/precise/</code><code>core/tests/precise.rs</code><code>core/examples/precise_run.rs</code></div>
+</header>
+
+<h2 id="summary">結論</h2>
+<ul>
+  <li><strong>計算の土台は mm〜cm で一致します。</strong> 二体問題、70 次の重力場、月と太陽、地球の向きが、独立した実装と合いました。</li>
+  <li><strong>軌道制御の計画は、GMAT と 0.004 mm/s 以内で一致します。</strong> 影の出入りは 0.014 秒、地上局の可視は 0.001 秒以内です。</li>
+  <li><strong>すべての力を入れた差は、抵抗を除けば 7 日で最大 11 m</strong>です（Orekit との比較）。最大のモルニヤの差は、潮汐に使う平均極の版の違いだと確かめました。</li>
+  <li><strong>実際の衛星では、1 日先の予測で 2〜24 m の差</strong>です。計算どうしの差より大きく、抵抗や輻射圧の簡略化が原因と考えられます。</li>
+  <li><strong>低軌道の数日先は、大気の予測で決まります。</strong> 計算をこれ以上厳密にしても、実際の位置には近づきません。</li>
+</ul>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 680 370" width="680" role="img" aria-label="位置の差の一覧。数値は下の各表にある">
+  <g class="grid"><line x1="317.1" y1="10" x2="317.1" y2="324"/><line x1="458.6" y1="10" x2="458.6" y2="324"/><line x1="600.0" y1="10" x2="600.0" y2="324"/></g>
+  <g font-size="11.5" class="mono" text-anchor="middle"><text x="317.1" y="340" class="m">1 mm</text><text x="458.6" y="340" class="m">1 m</text><text x="600.0" y="340" class="m">1 km</text></g>
+  <g><title>二体・低軌道 7 日: 0.2 mm</title><text x="256" y="30" font-size="12.5" text-anchor="end">二体・低軌道 7 日</text><line x1="270" y1="26" x2="286.5" y2="26" class="acc" stroke-width="2"/><circle cx="286.5" cy="26" r="5" class="fill-acc"/><text x="297.5" y="30" font-size="12" class="mono">0.2 mm</text></g>
+  <g><title>月と太陽・モルニヤ 7 日: 0.3 mm</title><text x="256" y="62" font-size="12.5" text-anchor="end">月と太陽・モルニヤ 7 日</text><line x1="270" y1="58" x2="294.8" y2="58" class="acc" stroke-width="2"/><circle cx="294.8" cy="58" r="5" class="fill-acc"/><text x="305.8" y="62" font-size="12" class="mono">0.3 mm</text></g>
+  <g><title>抵抗以外すべて・静止 7 日: 0.6 mm</title><text x="256" y="94" font-size="12.5" text-anchor="end">抵抗以外すべて・静止 7 日</text><line x1="270" y1="90" x2="306.2" y2="90" class="acc" stroke-width="2"/><circle cx="306.2" cy="90" r="5" class="fill-acc"/><text x="317.2" y="94" font-size="12" class="mono">0.6 mm</text></g>
+  <g><title>重力場 70 次・低軌道 7 日: 9 cm</title><text x="256" y="126" font-size="12.5" text-anchor="end">重力場 70 次・低軌道 7 日</text><line x1="270" y1="122" x2="409.7" y2="122" class="acc" stroke-width="2"/><circle cx="409.7" cy="122" r="5" class="fill-acc"/><text x="420.7" y="126" font-size="12" class="mono">9 cm</text></g>
+  <g><title>抵抗以外すべて・GPS 7 日: 10 cm</title><text x="256" y="158" font-size="12.5" text-anchor="end">抵抗以外すべて・GPS 7 日</text><line x1="270" y1="154" x2="412.2" y2="154" class="acc" stroke-width="2"/><circle cx="412.2" cy="154" r="5" class="fill-acc"/><text x="423.2" y="158" font-size="12" class="mono">10 cm</text></g>
+  <g><title>抵抗以外すべて・低軌道 7 日: 2.1 m</title><text x="256" y="190" font-size="12.5" text-anchor="end">抵抗以外すべて・低軌道 7 日</text><line x1="270" y1="186" x2="474.2" y2="186" class="acc" stroke-width="2"/><circle cx="474.2" cy="186" r="5" class="fill-acc"/><text x="485.2" y="190" font-size="12" class="mono">2.1 m</text></g>
+  <g><title>すべて・低軌道 1 日: 2.1 m</title><text x="256" y="222" font-size="12.5" text-anchor="end">すべて・低軌道 1 日</text><line x1="270" y1="218" x2="473.4" y2="218" class="acc" stroke-width="2"/><circle cx="473.4" cy="218" r="5" class="fill-acc"/><text x="484.4" y="222" font-size="12" class="mono">2.1 m</text></g>
+  <g><title>抵抗以外すべて・モルニヤ 7 日: 11 m</title><text x="256" y="254" font-size="12.5" text-anchor="end">抵抗以外すべて・モルニヤ 7 日</text><line x1="270" y1="250" x2="508.0" y2="250" class="acc" stroke-width="2"/><circle cx="508.0" cy="250" r="5" class="fill-acc"/><text x="519.0" y="254" font-size="12" class="mono">11 m</text></g>
+  <g><title>実衛星 Sentinel-1A・2 日先: 68 m</title><text x="256" y="286" font-size="12.5" text-anchor="end">実衛星 Sentinel-1A・2 日先</text><line x1="270" y1="282" x2="545.0" y2="282" class="brn" stroke-width="2"/><circle cx="545.0" cy="282" r="5" class="fill-brn"/><text x="556.0" y="286" font-size="12" class="mono">68 m</text></g>
+  <g><title>実衛星 GPS・7 日先（3 機の最大）: 241 m</title><text x="256" y="318" font-size="12.5" text-anchor="end">実衛星 GPS・7 日先（3 機の最大）</text><line x1="270" y1="314" x2="570.9" y2="314" class="brn" stroke-width="2"/><circle cx="570.9" cy="314" r="5" class="fill-brn"/><text x="581.9" y="318" font-size="12" class="mono">241 m</text></g>
+  <text x="435" y="360" font-size="12" text-anchor="middle" class="m">位置の差（対数軸）</text>
+</svg>
+</div>
+<figcaption>青は Orekit・DE440＋SciPy との計算どうしの差、ピンクは実際の衛星の位置との差です。</figcaption>
+</figure>
+
+<h2 id="method">比べ方</h2>
+<p>アプリと同じ入口（<code>precise::run_json</code>）で計算しました。2026-12-28 に実施した結果です。比較の相手には、同じ初期状態・同じ力の設定を渡しています。</p>
+<div class="tbl"><table>
+<thead><tr><th>相手</th><th>比べたもの</th><th>相手の素性</th></tr></thead>
+<tbody>
+<tr><td>GMAT R2022a</td><td>伝播、2 回の噴射の計画、影、地上局の可視</td><td>NASA のミッション解析ツール。天体と影の計算に SPICE を使う</td></tr>
+<tr><td>Orekit 13</td><td>伝播（抵抗を含む）</td><td>ESA や CNES の業務でも使われる軌道力学ライブラリ</td></tr>
+<tr><td>ERFA</td><td>地球の向き</td><td>国際天文学連合の標準ライブラリ SOFA の派生版</td></tr>
+<tr><td>JPL DE440 と SciPy DOP853</td><td>月・太陽の摂動</td><td>暦の原本と、別に書いた力の式</td></tr>
+<tr><td>NRLMSISE-00（pymsis）</td><td>大気密度</td><td>米海軍研究所の公式コード</td></tr>
+<tr><td>Sentinel-1A の精密軌道</td><td>実際の低軌道衛星</td><td>ESA が公開する決定後の軌道</td></tr>
+<tr><td>GPS の精密軌道</td><td>実際の中軌道衛星</td><td>国際 GNSS 事業（IGS）の最終暦</td></tr>
+</tbody></table></div>
+<p>軌道は、低軌道（高度 400 km、51.6°）、太陽同期（700 km、98.2°）、GPS（55°）、モルニヤ（離心率 0.737、63.4°）、静止の 5 つです。衛星は 1000 kg・10 m²・\(C_D\) 2.2・\(C_R\) 1.5 です。</p>
+
+<h2 id="models">モデルごとの比較</h2>
+<div class="tbl"><table>
+<thead><tr><th>モデル</th><th>条件</th><th class="num">差</th></tr></thead>
+<tbody>
+<tr><td>地球の向き（直下点）</td><td>2026 年の 270 時刻</td><td class="num">rms 0.12 mm、最大 0.27 mm</td></tr>
+<tr><td>月と太陽の摂動</td><td>モルニヤ・7 日</td><td class="num">0.34 mm</td></tr>
+<tr><td>月と太陽の摂動</td><td>静止・7 日</td><td class="num">0.12 mm</td></tr>
+<tr><td>大気密度</td><td>高度 150〜1000 km の 300 点</td><td class="num">平均の比 1.000000、最大 0.037%</td></tr>
+</tbody></table></div>
+
+<h2 id="orekit">Orekit との比較</h2>
+<p>位置の差（m）です。2026-12-26 から計算しました。</p>
+<div class="tbl"><table>
+<thead><tr><th>力</th><th>軌道</th><th class="num">1 日</th><th class="num">3 日</th><th class="num">7 日</th></tr></thead>
+<tbody>
+<tr><td>二体</td><td>低軌道</td><td class="num">0.00002</td><td class="num">0.0000003</td><td class="num">0.0002</td></tr>
+<tr><td>重力場 70 次</td><td>低軌道</td><td class="num">0.005</td><td class="num">0.054</td><td class="num">0.092</td></tr>
+<tr><td>重力場 70 次</td><td>太陽同期</td><td class="num">0.028</td><td class="num">0.13</td><td class="num">0.12</td></tr>
+<tr><td>抵抗以外すべて</td><td>低軌道</td><td class="num">0.33</td><td class="num">0.97</td><td class="num">2.1</td></tr>
+<tr><td>抵抗以外すべて</td><td>太陽同期</td><td class="num">0.010</td><td class="num">0.037</td><td class="num">0.56</td></tr>
+<tr><td>抵抗以外すべて</td><td>GPS</td><td class="num">0.015</td><td class="num">0.045</td><td class="num">0.10</td></tr>
+<tr><td>抵抗以外すべて</td><td>モルニヤ</td><td class="num">2.5</td><td class="num">6.5</td><td class="num">11.2</td></tr>
+<tr><td>抵抗以外すべて</td><td>静止</td><td class="num">0.00004</td><td class="num">0.0002</td><td class="num">0.0006</td></tr>
+<tr><td>抵抗も含むすべて</td><td>低軌道</td><td class="num">2.1</td><td class="num">38</td><td class="num">—</td></tr>
+<tr><td>抵抗も含むすべて</td><td>太陽同期</td><td class="num">0.10</td><td class="num">1.2</td><td class="num">—</td></tr>
+</tbody></table></div>
+<h3>残った差の原因</h3>
+<ul>
+  <li><strong>モルニヤの 2.5 m（1 日）は、極潮汐の平均極の違いです（確認済み）。</strong> Orekit は IERS 2010 年版の平均極を、このアプリは 2018 年の改訂版を使います。アプリを 2010 年版に切り替えると、潮汐だけの差は 2.5 m から 0.03 m に減りました。</li>
+  <li><strong>抵抗を入れた低軌道の 38 m（3 日）は、原因を特定できていません。</strong> 抵抗そのものの効果は 1 日で 22 km あり、1 日後の差 2.1 m はその 0.01% です。密度のコードは公式実装と 0.04% 以内で合うので、密度に渡す地方時などの定義の違いを疑っていますが、確かめていません。</li>
+</ul>
+
+<h2 id="gmat">GMAT との比較</h2>
+<p>位置の差（m）です。GMAT の地球の向きの実測データに合わせて、2022-03-20 から計算しました。GMAT には NRLMSISE-00 がないので、大気抵抗は比べていません。</p>
+<div class="tbl"><table>
+<thead><tr><th>力</th><th>軌道</th><th class="num">1 日</th><th class="num">3 日</th><th class="num">7 日</th></tr></thead>
+<tbody>
+<tr><td>二体</td><td>低軌道</td><td class="num">0.006</td><td class="num">0.017</td><td class="num">0.013</td></tr>
+<tr><td>重力場 8 次</td><td>低軌道</td><td class="num">0.0006</td><td class="num">0.008</td><td class="num">0.020</td></tr>
+<tr><td>重力場 70 次</td><td>低軌道</td><td class="num">0.011</td><td class="num">0.11</td><td class="num">0.60</td></tr>
+<tr><td>抵抗以外すべて</td><td>低軌道</td><td class="num">1.2</td><td class="num">5.8</td><td class="num">20</td></tr>
+<tr><td>抵抗以外すべて</td><td>太陽同期</td><td class="num">0.16</td><td class="num">0.53</td><td class="num">6.7</td></tr>
+<tr><td>抵抗以外すべて</td><td>GPS</td><td class="num">0.068</td><td class="num">0.21</td><td class="num">0.40</td></tr>
+<tr><td>抵抗以外すべて</td><td>モルニヤ</td><td class="num">3.9</td><td class="num">10</td><td class="num">17</td></tr>
+<tr><td>抵抗以外すべて</td><td>静止</td><td class="num">0.041</td><td class="num">0.12</td><td class="num">0.29</td></tr>
+</tbody></table></div>
+<ul>
+  <li><strong>潮汐：</strong> GMAT の固体潮汐は、周波数ごとの補正（段階 2）を含みません（確認済み）。アプリからもこの補正と極潮汐を外すと、1 日後の差はモルニヤで 1.2 cm、低軌道で 8 cm になりました。</li>
+  <li><strong>影：</strong> アプリの影を球から楕円体に変えると、低軌道の 7 日後の差は、GMAT とは 4 m から 20 m に広がり、楕円体の影に設定した Orekit とは 2 m になりました。このことから、GMAT の輻射圧は球の影で計算していると考えられます。</li>
+</ul>
+
+<h2 id="maneuver">軌道制御</h2>
+<p>高度 400 km の円軌道から 800 km へ、2 回の噴射で移る計画を、両方のツールに解かせました。目標は、遠地点の地心距離と、噴射後の長半径です。</p>
+<div class="tbl"><table>
+<thead><tr><th>項目</th><th class="num">精密解析</th><th class="num">GMAT</th><th class="num">差</th></tr></thead>
+<tbody>
+<tr><td>1 回目の Δv</td><td class="num">107.519284 m/s</td><td class="num">107.519288 m/s</td><td class="num">−0.000004</td></tr>
+<tr><td>2 回目の Δv</td><td class="num">106.680476 m/s</td><td class="num">106.680474 m/s</td><td class="num">+0.000003</td></tr>
+<tr><td>2 回目の時刻</td><td class="num">3880.469074 秒</td><td class="num">3880.469132 秒</td><td class="num">−0.00006 秒</td></tr>
+</tbody></table></div>
+<p>推力のある噴射は Orekit と比べ、噴射後の位置の差が 2 m 以内、速度の差が 2 mm/s 以内であることを自動テストで確かめています。</p>
+
+<h2 id="events">影と地上局</h2>
+<div class="tbl"><table>
+<thead><tr><th>できごと</th><th class="num">件数（GMAT / 精密解析）</th><th class="num">時刻の差の最大</th></tr></thead>
+<tbody>
+<tr><td>本影に入る</td><td class="num">47 / 47</td><td class="num">0.014 秒</td></tr>
+<tr><td>本影を出る</td><td class="num">47 / 47</td><td class="num">0.009 秒</td></tr>
+<tr><td>可視の開始</td><td class="num">12 / 12</td><td class="num">0.001 秒</td></tr>
+<tr><td>可視の終了</td><td class="num">12 / 12</td><td class="num">0.001 秒</td></tr>
+</tbody></table></div>
+
+<h2 id="real">実際の衛星との比較</h2>
+<p>ツールどうしが一致しても、同じ間違いをしているかもしれません。そこで、実際の衛星の決定後の軌道とも比べました。手順は運用と同じです。</p>
+<ol>
+  <li>最初の 1 日の軌道に合うように、初期状態と輻射圧の倍率（低軌道では抵抗の倍率も）を決める。</li>
+  <li>その先は軌道の情報を使わずに予測し、実際の位置と比べる。</li>
+</ol>
+<h3>Sentinel-1A（高度 700 km、2024-04-06 から）</h3>
+<div class="tbl"><table>
+<thead><tr><th>使ったモデル</th><th class="num">当てはめた 1 日の rms</th><th class="num">1 日先まで最大</th><th class="num">2 日先まで最大</th></tr></thead>
+<tbody>
+<tr><td>すべて（70 次）</td><td class="num">0.23 m</td><td class="num">24 m</td><td class="num">68 m</td></tr>
+<tr><td>重力場を 20 次に</td><td class="num">6.5 m</td><td class="num">80 m</td><td class="num">477 m</td></tr>
+<tr><td>J2 だけ</td><td class="num">447 m</td><td class="num">2290 m</td><td class="num">3880 m</td></tr>
+</tbody></table></div>
+<p>モデルを簡単にすると当てはめも予測も悪くなるので、細かい力の計算が実際に効いていることが分かります。日付は、噴射のない 3 日間を選びました。最初に試した 2024-04-08 からの期間では、2 日目に予測が約 7 km ずれました。ESA のファイルに <code>DEGRADED-MANOEUVRE</code> の印があり、衛星が軌道制御をしていた期間でした。</p>
+<h3>GPS（高度 2 万 km、2024-04-09 から）</h3>
+<div class="tbl"><table>
+<thead><tr><th>衛星</th><th class="num">当てはめた 1 日の rms</th><th class="num">1 日先まで最大</th><th class="num">3 日先まで最大</th><th class="num">7 日先まで最大</th></tr></thead>
+<tbody>
+<tr><td>G05</td><td class="num">0.30 m</td><td class="num">10 m</td><td class="num">54 m</td><td class="num">241 m</td></tr>
+<tr><td>G18</td><td class="num">0.18 m</td><td class="num">6.0 m</td><td class="num">35 m</td><td class="num">171 m</td></tr>
+<tr><td>G24</td><td class="num">0.11 m</td><td class="num">1.7 m</td><td class="num">9.6 m</td><td class="num">48 m</td></tr>
+</tbody></table></div>
+<p>衛星ごとに差が違うのは、太陽輻射圧を球で近似しているためと考えられます。GPS の業務用の解析では、衛星の形に合わせた輻射圧のモデルを使います。</p>
+
+<h2 id="found">検証で見つけて直したもの</h2>
+<div class="tbl"><table>
+<thead><tr><th>見つかったこと</th><th>直した内容</th><th>効果</th></tr></thead>
+<tbody>
+<tr><td>影の縁をまたいで積分していた</td><td>縁で歩を区切る</td><td>3 日後の誤差 13.7 m → 0.07 mm</td></tr>
+<tr><td>影を球の地球で計算していた</td><td>楕円体にする</td><td>影の時刻の差 4〜7 秒 → 0.014 秒</td></tr>
+<tr><td>潮汐の周波数ごとの補正と極潮汐がなかった</td><td>IERS の段階 2 と 6.4 節を追加</td><td>Orekit との潮汐の加速度の差 3% → 2% 以内</td></tr>
+<tr><td>ランデブーの Δv の見積もりが二体問題だった</td><td>扁平の分だけ狙いをずらす</td><td>見積もり 34 m/s に対し必要 48 m/s → 38.2 に対し 38.4</td></tr>
+<tr><td>長い噴射の途中の点が、時刻の順に並んでいなかった</td><td>時刻の順に入れる</td><td>グラフと書き出しの乱れがなくなった</td></tr>
+</tbody></table></div>
+
+<h2 id="limits">使ってよい範囲</h2>
+<div class="approx"><span class="tag">使う前に</span>
+<ul>
+  <li><strong>向いている用途：</strong> 設計段階の Δv と推進剤の見積もり、軌道の寿命や日陰・可視の検討、ほかのツールの検算、学習。</li>
+  <li><strong>向かない用途：</strong> 衝突回避の判断、再突入の落下予報、実機への指令。公式の軌道情報と、認証された手順が必要です。</li>
+  <li><strong>TLE から始めるとき：</strong> 初期位置に約 1 km の誤差があります。計算を厳密にしても、この誤差は消えません。</li>
+</ul></div>
+
+<h2 id="again">もう一度確かめる</h2>
+<pre><code>pip install -r tools/precise/requirements.txt
+cd tools/precise
+python validate.py                                    # Orekit と公式実装
+GMAT_ROOT=/path/to/GMAT/R2022a python gmat_ref.py     # GMAT
+python truth.py                                       # 実際の衛星</code></pre>
+<p>代表的な値は <code>core/tests/precise_reference.json</code> に保存してあり、<code>cargo test</code> のたびに比べます。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

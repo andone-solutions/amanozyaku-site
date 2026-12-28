@@ -115,11 +115,12 @@ t(s) &= t_0 + 540\,s,\qquad \mathbf r_\text{ECI} = R_z\bigl(\theta_\text{GMST}(t
 
 <h3>軌道投入時の状態</h3>
 <ol>
-  <li>投入点 \(s=1\) と、その直前 \(s = 1 - 10^{-4}\) の ECI 位置の差分から、進行方向を求めます。2 点の時刻が違うので、この差分には<strong>地球の自転による東向きの速度</strong>が含まれます。</li>
-  <li>その向きから動径成分を取り除いて、水平にします。</li>
-  <li>速度の大きさは、近地点 \(r_p = R_\oplus + h_p\)、遠地点 \(r_a = R_\oplus + \max(h_a, h_p)\) の軌道の近地点速度 \(v_p = \sqrt{\mu(2/r_p - 1/a)}\) です（慣性系の値）。</li>
   <li>位置は \(r_p\,\hat{\mathbf r}\)。投入点が近地点になります。</li>
+  <li>速度の大きさは、近地点 \(r_p = R_\oplus + h_p\)、遠地点 \(r_a = R_\oplus + \max(h_a, h_p)\) の軌道の近地点速度 \(v_p = \sqrt{\mu(2/r_p - 1/a)}\) です（慣性系の値）。</li>
+  <li>上昇経路の大円に沿った、地面に対する水平な進行方向 \(\hat{\mathbf c}\) を求めます。</li>
+  <li>地面の速度 \(\mathbf g = \boldsymbol\omega_\oplus\times\mathbf r\) と足して、大きさが \(v_p\) になるように、対地速度 \(u\) を解きます（速度三角形）。</li>
 </ol>
+<div class="eq">\[ \mathbf v = u\,\hat{\mathbf c} + \mathbf g,\qquad u = \sqrt{(\hat{\mathbf c}\cdot\mathbf g)^2 + v_p^2 - |\mathbf g|^2} - \hat{\mathbf c}\cdot\mathbf g \]</div>
 <p>Kotlin 側は、カウントダウン（1 倍速）のあとに 160 点の経路を受け取り、ロケットを 40 倍速で動かします。投入の時刻 \(t_\text{ins}\) を過ぎたら、投入時の状態で Kepler モードの衛星を追加します（<code>finishLaunch</code>）。</p>
 <div class="approx"><span class="tag">近似</span>
 <p>打ち上げに使った Δv は <code>dv_used</code> に含めません。速度の大きさは慣性系で固定なので、地球の自転は軌道面の向き（傾斜角）にだけ影響し、必要な速度の節約にはなりません。実際には、東向きに打つと赤道で最大 465 m/s 得をします。</p>
@@ -128,14 +129,14 @@ t(s) &= t_0 + 540\,s,\qquad \mathbf r_\text{ECI} = R_z\bigl(\theta_\text{GMST}(t
 <h3 id="azimuth">方位角と傾斜角</h3>
 <p>自転のない球面上では、緯度 \(\varphi\) から方位角 Az で打ち上げたときの傾斜角 \(i\) は、球面三角法から次のように決まります。</p>
 <div class="eq">\[ \cos i = \cos\varphi\,\sin\mathrm{Az} \]</div>
-<p>\(|\sin\mathrm{Az}|\le1\) なので \(i \ge \varphi\) です。<strong>発射場の緯度より小さい傾斜角には、直接打ち上げられません。</strong> はじめての打ち上げミッションの説明文「緯度 51.6° 以下ならOK」はこのことです。</p>
+<p>\(|\sin\mathrm{Az}|\le1\) なので \(i \ge \varphi\) です。<strong>発射場の緯度より小さい傾斜角には、直接打ち上げられません。</strong> はじめての打ち上げミッションの説明文「緯度 51.6° 以下ならOK」はこのことです。アプリの上昇モデルでは、上昇中に地球が回る分だけ経路がずれるので、真東に打つと下限を約 0.1° 下回ります（種子島で 30.26°）。</p>
 <p>打ち上げ設計画面の「ISS 51.6°」「極軌道」「太陽同期」ボタンは、<code>solveAz</code> で方位角を求めます。</p>
 <ol>
   <li>初期値を \(\mathrm{Az}_0 = \arcsin(\cos i/\cos\varphi)\) とします。逆行軌道（\(i &gt; 90^\circ\)）では \(180^\circ - \mathrm{Az}_0\) とします。\(|\cos i/\cos\varphi| &gt; 1\) なら、到達できない旨のトーストを出して終わります。</li>
   <li>実際の上昇モデル（<code>launchPlan</code> を 16 点で呼ぶ）で投入時の傾斜角を求め、目標との差 \(f\) を計算します。</li>
   <li>±0.5° の中心差分で傾き \(f'\) を求め、ニュートン法 \(\mathrm{Az} \leftarrow \mathrm{Az} - f/f'\) で更新します。\(|f| &lt; 0.01^\circ\) になるか、5 回で終わります。</li>
 </ol>
-<p>2 段目で補正が必要になるのは、投入時の速度に自転の東向き成分（\(465\cos\varphi\) m/s）が混ざって、向きがずれるからです。投入直前の対地速度は約 \(2\Theta R_\oplus/540\) ≈ 6.6 km/s です。たとえば種子島（30.4°N）から高度 400 km で ISS の傾斜角 51.64° を狙う場合、球面三角法の解は Az = 46.0° です。しかしその方位角では、傾斜角が 50.7° にしかなりません。ニュートン法で補正すると Az = 44.7° になり、補正量は約 1.3° です（同じ式を Python で再現して計算した値）。</p>
+<p>2 段目で補正が必要になるのは、投入時の速度に自転の東向き成分（\(465\cos\varphi\) m/s）が混ざって、向きがずれるからです。投入時の対地速度は約 7.4 km/s です。たとえば種子島（30.4°N）から高度 400 km で ISS の傾斜角 51.64° を狙う場合、球面三角法の解は Az = 46.0° です。しかしその方位角では、傾斜角が 50.8° にしかなりません。ニュートン法で補正すると Az = 44.8° になり、補正量は約 1.2° です。</p>
 <div class="tbl"><table>
 <thead><tr><th>発射場</th><th class="num">緯度</th><th class="num">経度</th><th>直接投入できる最小の傾斜角</th></tr></thead>
 <tbody>
@@ -151,7 +152,7 @@ t(s) &= t_0 + 540\,s,\qquad \mathbf r_\text{ECI} = R_z\bigl(\theta_\text{GMST}(t
 <tr><td>スリーハリコタ</td><td class="num">13.72°</td><td class="num">80.23°</td><td>13.7°</td></tr>
 <tr><td>マヒア</td><td class="num">−39.26°</td><td class="num">177.86°</td><td>39.3°</td></tr>
 </tbody></table></div>
-<p>テスト <code>launch_from_tanegashima</code> では、種子島から方位角 100° で打ち上げると、傾斜角が発射場の緯度以上・40° 未満、近地点が目標 ± 5 km になることを確かめています。<code>polar_launch</code> では、ヴァンデンバーグから真南（180°）に打ち上げると、傾斜角が 90° ± 5° になることを確かめています。</p>
+<p>テスト <code>launch_from_tanegashima</code> では、種子島から方位角 100° で打ち上げると、傾斜角が発射場の緯度以上・40° 未満、近地点が目標 ± 5 km になることを確かめています。<code>launch_plane_follows_the_velocity_triangle</code> では、赤道から真北に打ち上げたときの傾斜角が、速度三角形から求めた値と 0.01° 以内で一致することを確かめています。</p>
 
 <div class="pager" id="pager"></div>
 </main>

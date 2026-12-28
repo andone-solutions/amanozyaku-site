@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>外部ツールとの比較検証 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">09 · Validation</p>
+  <h1>外部ツールとの比較検証</h1>
+  <p class="lede">アプリの計算が科学的に正しいかを、広く使われている軌道力学ツールと数値で比べました。計算の骨組みは正しく、誤りは 5 件見つかって、すべて直しました。残る誤差の大半は、地球を球とみなすなど、意図して簡単にした部分によるものです。</p>
+  <div class="src"><code>tools/validation/</code><code>core/examples/validation_dump.rs</code><code>core/tests/benchmarks.rs</code></div>
+</header>
+
+<h2 id="summary">結論</h2>
+<ul>
+  <li><strong>計算の方法は正しい。</strong> 二体問題・数値積分・SGP4・最接近の探索は、基準のツールと mm〜m の単位で一致します。</li>
+  <li><strong>実在の衛星の位置に、最大 9.5 km の誤りがありました。</strong> TLE を読むときの地球の定数が違っていたためです。修正後の差は最大 3.8 mm です。</li>
+  <li><strong>教材・ゲームとしては十分な精度です。</strong> 月の位置（最大 2300 km）や高度の表示（最大 21 km）の誤差は、軌道の性質を学ぶ妨げにはなりません。</li>
+  <li><strong>実際の運用には使えません。</strong> とくに大気密度は、太陽活動によって実際の値と最大で約 9 倍違います。再突入の時期を予報する用途には向きません。</li>
+</ul>
+
+<figure>
+<div class="fig">
+<svg viewBox="0 0 680 350" width="680" role="img" aria-label="項目ごとの位置の誤差の最大値">
+  <g class="grid">
+    <line x1="308.3" y1="14" x2="308.3" y2="304"/>
+    <line x1="395.8" y1="14" x2="395.8" y2="304"/>
+    <line x1="483.3" y1="14" x2="483.3" y2="304"/>
+    <line x1="570.8" y1="14" x2="570.8" y2="304"/>
+  </g>
+  <g font-size="11.5" class="mono" text-anchor="middle">
+    <text x="308.3" y="322" class="m">1 mm</text>
+    <text x="395.8" y="322" class="m">1 m</text>
+    <text x="483.3" y="322" class="m">1 km</text>
+    <text x="570.8" y="322" class="m">1000 km</text>
+  </g>
+  <text x="425" y="344" font-size="12" text-anchor="middle" class="m">位置の誤差の最大値（対数軸）</text>
+  <g><title>二体伝播（e ≤ 0.998）: 0.06 mm</title><text x="236" y="34" font-size="12.5" text-anchor="end">二体伝播（e ≤ 0.998）</text><line x1="250" y1="30" x2="272.9" y2="30" class="acc" stroke-width="2"/><circle cx="272.9" cy="30" r="5" class="fill-acc"/><text x="283.9" y="34" font-size="12" class="mono">0.06 mm</text></g>
+  <g><title>最接近距離: 1.3 mm</title><text x="236" y="66" font-size="12.5" text-anchor="end">最接近距離</text><line x1="250" y1="62" x2="311.7" y2="62" class="acc" stroke-width="2"/><circle cx="311.7" cy="62" r="5" class="fill-acc"/><text x="322.7" y="66" font-size="12" class="mono">1.3 mm</text></g>
+  <g><title>SGP4（修正後）: 3.8 mm</title><text x="236" y="98" font-size="12.5" text-anchor="end">SGP4（修正後）</text><line x1="250" y1="94" x2="325.2" y2="94" class="acc" stroke-width="2"/><circle cx="325.2" cy="94" r="5" class="fill-acc"/><text x="336.2" y="98" font-size="12" class="mono">3.8 mm</text></g>
+  <g><title>数値積分・静止軌道 1 日: 1.7 cm</title><text x="236" y="130" font-size="12.5" text-anchor="end">数値積分・静止軌道 1 日</text><line x1="250" y1="126" x2="344.2" y2="126" class="acc" stroke-width="2"/><circle cx="344.2" cy="126" r="5" class="fill-acc"/><text x="355.2" y="130" font-size="12" class="mono">1.7 cm</text></g>
+  <g><title>数値積分・低軌道 1 日: 0.8 m</title><text x="236" y="162" font-size="12.5" text-anchor="end">数値積分・低軌道 1 日</text><line x1="250" y1="158" x2="392.5" y2="158" class="acc" stroke-width="2"/><circle cx="392.5" cy="158" r="5" class="fill-acc"/><text x="403.5" y="162" font-size="12" class="mono">0.8 m</text></g>
+  <g><title>月・太陽の略算暦の影響・静止 1 日: 105 m</title><text x="236" y="194" font-size="12.5" text-anchor="end">月・太陽の略算暦の影響・静止 1 日</text><line x1="250" y1="190" x2="454.8" y2="190" class="acc" stroke-width="2"/><circle cx="454.8" cy="190" r="5" class="fill-acc"/><text x="465.8" y="194" font-size="12" class="mono">105 m</text></g>
+  <g><title>SGP4（修正前）: 9.5 km</title><text x="236" y="226" font-size="12.5" text-anchor="end">SGP4（修正前）</text><line x1="250" y1="222" x2="511.9" y2="222" class="brn" stroke-width="2"/><circle cx="511.9" cy="222" r="5" class="fill-brn"/><text x="522.9" y="226" font-size="12" class="mono">9.5 km</text></g>
+  <g><title>画面の高度（球で計算）: 21 km</title><text x="236" y="258" font-size="12.5" text-anchor="end">画面の高度（球で計算）</text><line x1="250" y1="254" x2="522.1" y2="254" class="acc" stroke-width="2"/><circle cx="522.1" cy="254" r="5" class="fill-acc"/><text x="533.1" y="258" font-size="12" class="mono">21 km</text></g>
+  <g><title>月の位置: 2300 km</title><text x="236" y="290" font-size="12.5" text-anchor="end">月の位置</text><line x1="250" y1="286" x2="581.4" y2="286" class="acc" stroke-width="2"/><circle cx="581.4" cy="286" r="5" class="fill-acc"/><text x="592.4" y="290" font-size="12" class="mono">2300 km</text></g>
+</svg>
+</div>
+<figcaption>各項目で最も大きかった位置の誤差。ピンクは、今回直した誤りです。左端は 0.01 mm で、1 目盛りごとに 1000 倍になります。</figcaption>
+</figure>
+
+<h2 id="method">比べ方</h2>
+<p>アプリと同じ Rust の関数で計算した値を書き出し、同じ条件で動かした基準ツールの値との差をとりました（2026-12-28）。衛星は、アプリに同梱した TLE の全 14 グループです。</p>
+<div class="tbl"><table>
+<thead><tr><th>対象</th><th>比べた相手</th><th>相手の素性</th></tr></thead>
+<tbody>
+<tr><td>SGP4</td><td>python-sgp4</td><td>SGP4 の改訂版を発表した Vallado のコードの移植。事実上の基準</td></tr>
+<tr><td>緯度・経度・高度、日照</td><td>Skyfield</td><td>WGS84 の楕円体と、精密な地球の向きで計算する</td></tr>
+<tr><td>太陽・月</td><td>JPL DE421</td><td>NASA JPL の数値暦。月の位置は m 級</td></tr>
+<tr><td>地球の自転角（GMST）</td><td>ERFA</td><td>国際天文学連合の標準ライブラリ SOFA の派生版</td></tr>
+<tr><td>二体問題</td><td>mpmath</td><td>ケプラー方程式を 50 桁で解いた値</td></tr>
+<tr><td>数値積分（J2・月・太陽・抵抗）</td><td>Orekit、SciPy DOP853</td><td>Orekit は宇宙機関でも使われる軌道力学ライブラリ。DOP853 は 8 次の積分法で、力の式は別に書き起こした</td></tr>
+<tr><td>大気密度</td><td>NRLMSIS 2.1</td><td>米海軍研究所の経験モデル。太陽活動・季節・時刻を反映する</td></tr>
+</tbody></table></div>
+<p>数値積分では、<strong>解き方の誤差</strong>と<strong>入力の誤差</strong>を分けました。まず両者に同じ力の式と同じ月・太陽の位置を与えて積分器だけを比べ、次に月・太陽の位置を JPL の暦に取り替えて、その影響を調べました。</p>
+
+<h2 id="sgp4">SGP4：実在の衛星</h2>
+<p>2026-12-26 から 0・1・3・7 日後の、9447 個の位置を比べました。TLE の元期からの日数は、ほとんどが 10 日以内です（最長 33 日）。</p>
+<div class="tbl"><table>
+<thead><tr><th>軌道</th><th>元期からの日数</th><th class="num">点数</th><th class="num">修正前 rms</th><th class="num">修正前 最大</th><th class="num">修正後 最大</th></tr></thead>
+<tbody>
+<tr><td>低軌道（周期 225 分未満）</td><td>2 日以内</td><td class="num">3607</td><td class="num">0.039 km</td><td class="num">0.193 km</td><td class="num">3.8 mm</td></tr>
+<tr><td>低軌道</td><td>2 日超</td><td class="num">4504</td><td class="num">0.286 km</td><td class="num">9.533 km</td><td class="num">3.8 mm</td></tr>
+<tr><td>中軌道・長楕円</td><td>すべて</td><td class="num">640</td><td class="num">0.041 km</td><td class="num">0.141 km</td><td class="num">2.9 mm</td></tr>
+<tr><td>静止軌道</td><td>すべて</td><td class="num">696</td><td class="num">0.012 km</td><td class="num">0.036 km</td><td class="num">1.7 mm</td></tr>
+</tbody></table></div>
+<p>修正前の値は、python-sgp4 をわざと WGS84 の定数で動かした結果と 4 mm 以内で一致しました。これで、原因が定数の違いだけだと確かめられました。TLE は、WGS72 の定数を使う SGP4 に合わせて作られています。定数を新しいものに替えても精度は上がらず、かえって元の軌道からずれます。ずれが最大になったのは、大気圏に落ちる直前の Starlink 衛星（45697）です。</p>
+<div class="note"><span class="tag">これは「実際の衛星との差」ではない</span>
+<p>3.8 mm は、SGP4 の計算どうしの差です。TLE と SGP4 そのものの誤差は、低軌道では元期で 1 km 程度あり、日がたつほど大きくなります。</p>
+</div>
+
+<h2 id="ephemeris">地球の向き・太陽・月</h2>
+<p>2026 年 12 月から 10 年間の 4000 時刻で比べました。</p>
+<div class="tbl"><table>
+<thead><tr><th>項目</th><th class="num">rms</th><th class="num">最大</th></tr></thead>
+<tbody>
+<tr><td>地球の自転角（GMST）</td><td class="num">—</td><td class="num">0.00017″</td></tr>
+<tr><td>太陽の方向</td><td class="num">0.0031°</td><td class="num">0.0084°</td></tr>
+<tr><td>月の方向</td><td class="num">0.11°</td><td class="num">0.36°</td></tr>
+<tr><td>月の距離</td><td class="num">354 km</td><td class="num">1226 km</td></tr>
+<tr><td>月の位置（方向と距離を合わせたもの）</td><td class="num">805 km</td><td class="num">2308 km</td></tr>
+<tr><td>月の速度</td><td class="num">2.9 m/s</td><td class="num">5.9 m/s</td></tr>
+</tbody></table></div>
+<p>どれも、01 章で引用している式の公称精度とおおむね合っています。式や係数の写し間違いはありません。月フライバイの通過距離（500〜10 000 km）に対して、月の位置の誤差 805 km（rms）は小さくありません。それでもミッションが成り立つのは、アプリの中では月の絵も重力も判定も同じ暦を使っていて、互いに矛盾しないからです。</p>
+
+<h2 id="twobody">二体問題</h2>
+<p>円軌道から離心率 0.998 までの楕円と双曲線を、普遍変数の解析解（02 章）で伝播し、50 桁で解いた値と比べました。差は最大 0.06 mm で、<code>f64</code> の丸め誤差の範囲です。</p>
+
+<h2 id="numeric">数値積分と摂動</h2>
+<p>基準との位置の差です。力の式と月・太陽の位置は、両者で同じものを使っています。Orekit と DOP853 の両方で比べた二体・J2 の行では、2 つの基準が表の桁まで一致しました。大気抵抗と、月・太陽の行は DOP853 だけとの比較です。</p>
+<div class="tbl"><table>
+<thead><tr><th>軌道と力</th><th class="num">1 日後</th><th class="num">3 日後</th><th class="num">7 日後</th></tr></thead>
+<tbody>
+<tr><td>低軌道・二体のみ</td><td class="num">0.55 m</td><td class="num">4.8 m</td><td class="num">26.7 m</td></tr>
+<tr><td>低軌道・J2</td><td class="num">0.51 m</td><td class="num">5.0 m</td><td class="num">29.0 m</td></tr>
+<tr><td>太陽同期・J2</td><td class="num">0.77 m</td><td class="num">6.6 m</td><td class="num">33.4 m</td></tr>
+<tr><td>低軌道・J2＋大気抵抗</td><td class="num">0.54 m</td><td class="num">5.1 m</td><td class="num">29.2 m</td></tr>
+<tr><td>モルニヤ・J2＋月＋太陽</td><td class="num">0.014 m</td><td class="num">0.14 m</td><td class="num">0.87 m</td></tr>
+<tr><td>静止・J2＋月＋太陽</td><td class="num">0.017 m</td><td class="num">0.13 m</td><td class="num">0.78 m</td></tr>
+</tbody></table></div>
+<p>誤差は時間のほぼ 2 乗で増えます。積分のわずかな誤差で周期がずれ、それが進行方向の位置のずれとして積み重なるためです。低軌道の 7 日後の約 30 m は、軌道 1 周（約 4 万 km）の 100 万分の 1 以下です。</p>
+<p>月・太陽の位置をアプリの略算式から JPL の暦に替えると、位置は次の表の分だけ変わります。</p>
+<div class="tbl"><table>
+<thead><tr><th>軌道</th><th class="num">1 日後</th><th class="num">3 日後</th><th class="num">7 日後</th></tr></thead>
+<tbody>
+<tr><td>モルニヤ</td><td class="num">32 m</td><td class="num">91 m</td><td class="num">112 m</td></tr>
+<tr><td>静止</td><td class="num">105 m</td><td class="num">270 m</td><td class="num">422 m</td></tr>
+</tbody></table></div>
+<p>積分器の誤差より 100 倍以上大きいので、高い軌道の精度を決めているのは、積分の方法ではなく月・太陽の暦です。</p>
+
+<h2 id="density">大気密度</h2>
+<p>アプリの密度は高度だけで決まります（03 章）。NRLMSIS 2.1 の値を緯度・経度・時刻・季節で平均し、比をとりました。</p>
+<figure>
+<div class="fig">
+<svg viewBox="0 0 680 330" width="680" role="img" aria-label="大気密度の比（アプリ / NRLMSIS 2.1）の高度分布">
+  <g class="grid">
+    <line x1="60" y1="30.0" x2="490" y2="30.0"/>
+    <line x1="60" y1="95.4" x2="490" y2="95.4"/>
+    <line x1="60" y1="214.6" x2="490" y2="214.6"/>
+    <line x1="60" y1="280.0" x2="490" y2="280.0"/>
+  </g>
+  <line x1="60" y1="155" x2="490" y2="155" class="mut"/>
+  <g font-size="11.5" class="mono" text-anchor="end">
+    <text x="52" y="34.0" class="m">10</text>
+    <text x="52" y="99.4" class="m">3</text>
+    <text x="52" y="218.6" class="m">1/3</text>
+    <text x="52" y="284.0" class="m">1/10</text>
+    <text x="52" y="159.0" class="m">1</text>
+  </g>
+  <g font-size="11.5" class="mono" text-anchor="middle">
+    <text x="60.0" y="300" class="m">100</text>
+    <text x="107.8" y="300" class="m">200</text>
+    <text x="203.3" y="300" class="m">400</text>
+    <text x="298.9" y="300" class="m">600</text>
+    <text x="394.4" y="300" class="m">800</text>
+    <text x="490.0" y="300" class="m">1000</text>
+  </g>
+  <text x="275" y="322" font-size="12" text-anchor="middle" class="m">高度 [km]</text>
+  <text x="14" y="155" font-size="12" text-anchor="middle" class="m" transform="rotate(-90 14 155)">密度の比（アプリ / NRLMSIS）</text>
+  <polyline class="wrn" stroke-width="2.2" stroke-dasharray="7 4" points="60.0,148.9 71.9,130.7 83.9,136.2 95.8,129.8 107.8,123.9 119.7,112.8 131.7,106.3 143.6,96.6 155.6,89.6 167.5,80.2 179.4,72.6 191.4,66.4 203.3,61.5 215.3,55.3 227.2,50.1 239.2,45.2 251.1,41.5 263.1,38.2 275.0,36.5 286.9,36.6 298.9,38.6 310.8,40.4 322.8,44.1 334.7,49.6 346.7,56.7 358.6,61.6 370.6,67.5 382.5,74.3 394.4,81.8 406.4,85.3 418.3,89.3 430.3,93.5 442.2,98.1 454.2,99.5 466.1,101.0 478.1,102.7 490.0,104.6"><title>活動が低い（F10.7 = 70）: 200 km で 1.77 倍、400 km で 5.60 倍、600 km で 8.53 倍、800 km で 3.85 倍</title></polyline>
+  <text x="498" y="108.6" font-size="12.5">活動が低い（F10.7 = 70）</text>
+  <polyline class="acc" stroke-width="2.2" points="60.0,150.1 71.9,132.7 83.9,142.5 95.8,143.8 107.8,147.1 119.7,145.3 131.7,147.8 143.6,146.5 155.6,147.4 167.5,145.5 179.4,145.0 191.4,145.8 203.3,147.6 215.3,147.9 227.2,148.9 239.2,149.6 251.1,150.8 263.1,151.6 275.0,152.8 286.9,154.6 298.9,156.8 310.8,157.2 322.8,158.2 334.7,159.9 346.7,162.2 358.6,161.7 370.6,162.0 382.5,163.1 394.4,165.2 406.4,163.7 418.3,163.1 430.3,163.4 442.2,164.5 454.2,163.0 466.1,162.2 478.1,162.1 490.0,162.5"><title>中くらい（F10.7 = 140）: 200 km で 1.16 倍、400 km で 1.15 倍、600 km で 0.97 倍、800 km で 0.83 倍</title></polyline>
+  <text x="498" y="166.5" font-size="12.5">中くらい（F10.7 = 140）</text>
+  <polyline class="brn" stroke-width="2.2" stroke-dasharray="2 4" points="60.0,151.5 71.9,134.3 83.9,147.9 95.8,155.4 107.8,164.7 119.7,168.5 131.7,176.2 143.6,179.6 155.6,184.9 167.5,187.1 179.4,190.5 191.4,195.0 203.3,200.3 215.3,204.1 227.2,208.4 239.2,212.4 251.1,216.9 263.1,220.7 275.0,224.9 286.9,229.5 298.9,234.4 310.8,237.2 322.8,240.4 334.7,243.9 346.7,247.7 358.6,248.3 370.6,249.1 382.5,250.4 394.4,252.0 406.4,249.6 418.3,247.6 430.3,246.0 442.2,244.9 454.2,240.8 466.1,237.3 478.1,234.2 490.0,231.7"><title>活動が高い（F10.7 = 230）: 200 km で 0.84 倍、400 km で 0.43 倍、600 km で 0.23 倍、800 km で 0.17 倍</title></polyline>
+  <text x="498" y="235.7" font-size="12.5">活動が高い（F10.7 = 230）</text>
+</svg>
+</div>
+<figcaption>1 なら一致、3 ならアプリの密度が 3 倍濃いことを表します（縦は対数軸）。F10.7 は太陽の電波の強さで、太陽活動の目安です。</figcaption>
+</figure>
+<p>太陽活動が中くらいのときは、高度 200〜1000 km で比が 0.83〜1.2 に収まり、よく合います。活動が低い時期は、アプリの大気が高度 400 km で 5.6 倍、600 km で 8.5 倍濃いので、実際より早く落ちます。活動が高い時期はその逆で、400 km で 0.43 倍、600 km で 0.23 倍です。</p>
+
+<h2 id="screen">画面に出る値</h2>
+<p>2363 機の緯度・経度・高度を、Skyfield（WGS84 の楕円体）と比べました。</p>
+<div class="tbl"><table>
+<thead><tr><th>画面の値</th><th class="num">rms</th><th class="num">最大</th><th>差の理由</th></tr></thead>
+<tbody>
+<tr><td>緯度</td><td class="num">0.12°</td><td class="num">0.19°</td><td>アプリは地心緯度、地図や GPS は測地緯度</td></tr>
+<tr><td>経度（× cos 緯度）</td><td class="num">0.0004°</td><td class="num">0.0005°</td><td>歳差・章動と UT1 の扱い</td></tr>
+<tr><td>高度</td><td class="num">11.5 km</td><td class="num">21.3 km</td><td>アプリは半径 6378.137 km の球からの高さ。極に近いほど低く出る</td></tr>
+</tbody></table></div>
+<p>ISS が日なたにいるか影にいるかも、3 日間、5 秒ごとに比べました。円柱の影（08 章）の判定は、99.99% 以上の時刻で一致しました。判定はアプリの画面側（Kotlin）にあるので、同じ式を検証スクリプトに書き写して使っています。</p>
+
+<h2 id="maneuver">打ち上げ・最接近・再突入</h2>
+<ul>
+  <li><strong>打ち上げ。</strong> 修正後の傾斜角は、対地速度と自転の速度から求めた厳密な値と、丸め誤差の範囲で一致します。</li>
+  <li><strong>最接近。</strong> 距離を細かい刻みの総当たりで求めた値と比べ、差は最大 1.3 mm でした。</li>
+  <li><strong>ランデブー。</strong> 高度差が約 30 km の ISS 型のミッションで、ナビの計画は 17.6 m/s です。理想的なホーマン遷移の 16.95 m/s に近く、無駄はほとんどありません。</li>
+  <li><strong>再突入。</strong> 1 フレームの長さを 1 秒から 1670 秒まで変えても、再突入の時刻は 0.5 秒以内、高度は 79.87〜79.97 km で変わりませんでした。早送りの速さで結果が変わることはありません。</li>
+</ul>
+
+<h2 id="bugs">見つかった誤りと修正</h2>
+<div class="tbl"><table>
+<thead><tr><th>見つかった誤り</th><th>影響</th><th>直し方</th></tr></thead>
+<tbody>
+<tr><td>TLE を WGS84 の定数で伝播していた</td><td>実在の衛星の位置が最大 9.5 km ずれる</td><td>TLE の前提である WGS72 の定数を使う（<code>Sim::add_tle</code>）</td></tr>
+<tr><td>打ち上げの投入速度に、自転の効果を正しい割合で足していなかった</td><td>傾斜角のずれが、高度 400 km の円軌道で最大 0.33°、月まで届く軌道で最大 2.3°</td><td>対地速度と自転の速度を足した結果が目標の速さになるように解く（<code>launch::plan</code>）</td></tr>
+<tr><td>細長い Kepler 軌道で、1 フレームのあいだに近地点を通り過ぎると、衝突を見逃していた</td><td>近地点が地下 500 km、遠地点が 38 万 km の軌道が、地球をすり抜ける</td><td>近地点を通る時刻を解いて、そこで半径を調べる（<code>Sat::advance_checked</code>）</td></tr>
+<tr><td>「ツンドラ」のプリセットの周期が 85 289 秒で、1 恒星日より 875 秒短かった</td><td>同じ場所の上に戻らず、地上の軌跡が 1 日に約 3.7° ずれる</td><td>遠地点高度を 47 000 km から 47 572 km にする（<code>orbitPresets</code>）</td></tr>
+<tr><td>西回り（傾斜角 180°）の同期軌道も「地上からは止まったように見えます」と説明していた</td><td>説明の誤り。実際は地上から見て 1 日に約 2 周する</td><td>傾斜角が 90° を超えるときは別の説明にする（<code>trackCaption</code>）</td></tr>
+</tbody></table></div>
+<p>5 件とも、誤りを再現するテストを先に足し、失敗することを確かめてから直しました。</p>
+
+<h2 id="remaining">残っている限界</h2>
+<div class="approx"><span class="tag">近似</span>
+<ul>
+  <li><strong>高度は球からの高さ。</strong> 極の近くでは最大 21 km 低く出ます。直すなら、表示だけを WGS84 の楕円体に変えるのが簡単です。</li>
+  <li><strong>大気は太陽活動を反映しない。</strong> 「活動が低い・高い」を選べるようにすると、寿命が大きく変わることを学べます。</li>
+  <li><strong>重力は J2 まで。</strong> J3 以上の項、太陽の光の圧力は入っていません。</li>
+  <li><strong>真東への打ち上げで、傾斜角が発射場の緯度をわずかに下回る。</strong> 種子島（30.40°）から 30.26° になります。上昇の経路を、回る地球の上の大円としているためです。</li>
+  <li><strong>抵抗のない数値積分では、墜落の検出が遅れることがある。</strong> 急な角度で落ちるとき、地表より最大 45 km ほど深い所で検出します。積分の 1 ステップごとに調べているためです。</li>
+  <li><strong>落ちた後の古い TLE も読み込む。</strong> すでに地球の内部になる TLE は、追加した直後に「墜落」になります。</li>
+</ul>
+</div>
+
+<h2 id="reproduce">再現の方法</h2>
+<p>手順は <code>tools/validation/README.md</code> にあります。<code>validate.py</code> が、この章の比較表の元になる値を出力します。SGP4 の修正前の列は、修正前のコードで同じスクリプトを動かした値です。ホーマン遷移の理想値と、残っている限界に書いた値は、別に計算しました。代表的な値は <code>core/tests/benchmarks.rs</code> に入れてあり、<code>cargo test</code> のたびに確かめます。</p>
+
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

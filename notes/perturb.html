@@ -37,7 +37,7 @@
 <div class="eq">\[ \mathbf a_{J2} = -\frac{3}{2}\frac{J_2\,\mu\,R_\oplus^2}{r^5}\begin{pmatrix} x\,(1 - 5z^2/r^2)\\ y\,(1 - 5z^2/r^2)\\ z\,(3 - 5z^2/r^2)\end{pmatrix} \]</div>
 <p>J2 の主な効果は、軌道面がゆっくり回ること（昇交点の歳差）です。</p>
 <div class="eq">\[ \dot\Omega = -\frac{3}{2}\,n\,J_2\left(\frac{R_\oplus}{p}\right)^2\cos i \]</div>
-<p>順行の軌道（\(i&lt;90^\circ\)）では軌道面が西へ、逆行の軌道では東へ回ります。傾斜角 98.2°・高度 700 km の場合、\(\dot\Omega\) は約 +0.987°/日です。これは、地球が太陽のまわりを回る速さ（360°/365.24 日 = 0.9856°/日）とほぼ同じです。この軌道では軌道面と太陽の向きの関係が 1 年中変わらないので、<strong>太陽同期軌道</strong>と呼ばれます。打ち上げ設計の「太陽同期」ボタンが高度 700 km・傾斜角 98.2° に設定するのはこのためです。テスト <code>j2_regresses_node</code> では、高度 700 km・傾斜角 98.2° の軌道を 1 日積分し、Ω が 0.8〜1.2° 進むことを確かめています。</p>
+<p>順行の軌道（\(i&lt;90^\circ\)）では軌道面が西へ、逆行の軌道では東へ回ります。傾斜角 98.2°・高度 700 km の場合、\(\dot\Omega\) は約 +0.987°/日です。これは、地球が太陽のまわりを回る速さ（360°/365.24 日 = 0.9856°/日）とほぼ同じです。この軌道では軌道面と太陽の向きの関係が 1 年中変わらないので、<strong>太陽同期軌道</strong>と呼ばれます。打ち上げ設計の「太陽同期」ボタンが高度 700 km・傾斜角 98.2° に設定するのはこのためです。J2 の計算は、テスト <code>numeric_propagation_matches_orekit_and_scipy</code> で Orekit の結果と比べています（1 日後の差が 2 m 未満）。</p>
 
 <h3 id="third">月と太陽（第三体）</h3>
 <p>ECI の原点は地球の中心で、地球自身も月や太陽に引かれて加速しています。そのため衛星にはたらく正味の摂動は、衛星への引力から地球への引力（間接項）を引いた差になります（<code>numeric::third_body</code>）。</p>
@@ -79,9 +79,9 @@
 <p>抵抗の加速度は、衛星と<strong>地球と一緒に回る大気</strong>との相対速度で決まります。</p>
 <div class="eq">\[ \mathbf v_\text{rel} = \mathbf v - \boldsymbol\omega_\oplus\times\mathbf r, \qquad \mathbf a_D = -\frac12\,\rho\,B\,|\mathbf v_\text{rel}|\,\mathbf v_\text{rel}\times 1000, \qquad B = \frac{C_D A}{m}\ [\text{m}^2/\text{kg}] \]</div>
 <p>最後の ×1000 は単位をそろえるための係数です。ρ が kg/m³、B が m²/kg、v が km/s なので、\(\rho B v^2\) は \(10^6\,\text{m/s}^2\) 単位の値になります。km/s² に直すには \(10^{-3}\) を掛けるので、合わせて \(10^{3}\) 倍です。</p>
-<p>B の既定値は 0.01 m²/kg で、デオービットのミッションでは <code>simSetBallistic</code> で 0.02 m²/kg にしています。画面から B を変える手段はありません。テスト <code>drag_decays</code> では、高度 250 km・B = 0.02 の軌道を 1 日積分し、軌道長半径が 1 km 以上下がることを確かめています。</p>
+<p>B の既定値は 0.01 m²/kg で、デオービットのミッションでは <code>simSetBallistic</code> で 0.02 m²/kg にしています。画面から B を変える手段はありません。抵抗・J2・月・太陽をすべて入れた積分も、同じテストで SciPy の結果と比べています。</p>
 <div class="approx"><span class="tag">近似</span>
-<p>密度は時刻・季節・太陽活動によらず、高度だけで決まります。実際の熱圏の密度は、太陽活動によって数倍から 10 倍近く変わります。抵抗係数・断面積・質量も一定です。</p>
+<p>密度は時刻・季節・太陽活動によらず、高度だけで決まります。実際の熱圏の密度は、太陽活動によって大きく変わります。NRLMSIS 2.1 と比べると、活動が中くらいのときはよく合い、高度 400 km では活動が低いとき 5.6 倍濃く、高いとき 0.43 倍と薄くなります（09 章）。抵抗係数・断面積・質量も一定です。</p>
 </div>
 
 <h2 id="dp54">Dormand–Prince 5(4) 積分器</h2>
@@ -120,12 +120,12 @@ b-b^* & \tfrac{71}{57600} & 0 & -\tfrac{71}{16695} & \tfrac{71}{1920} & -\tfrac{
 <h2 id="sgp4">TLE と SGP4</h2>
 <p>CelesTrak から取得した実在の衛星は、2 行軌道要素（TLE）を SGP4 で伝播します。実装には Rust の <code>sgp4</code> クレート（v2.4）を使っています。SGP4 は NORAD の解析的な理論で、J2〜J4、大気抵抗（TLE の B* 項）、周期 225 分以上の軌道では月・太陽の長周期効果（SDP4）を含みます。TLE はこの理論に合わせて作られた「平均要素」なので、Kepler モードの要素として直接使ってはいけません。</p>
 <ol>
-  <li><code>Sim::add_tle</code> が <code>sgp4::Elements::from_tle</code> で TLE を読み、<code>Constants::from_elements</code> で伝播用の定数を作ります。</li>
+  <li><code>Sim::add_tle</code> が <code>sgp4::Elements::from_tle</code> で TLE を読み、<code>Constants::from_elements_afspc_compatibility_mode</code> で伝播用の定数を作ります。TLE は WGS72 の地球の定数で作られているので、伝播にも同じ定数を使います。<code>Constants::from_elements</code> は WGS84 の定数を使うので、落ちる直前の衛星では、7 日先で最大 9.5 km ずれます（09 章）。</li>
   <li>元期は J2000 からのユリウス年で返ってくるので、\(t_\text{epoch} = 946\,728\,000 + y\times365.25\times86\,400\) で UNIX 秒にします。</li>
   <li>ある時刻の状態は、元期からの経過分 \((t - t_\text{epoch})/60\) を <code>constants.propagate</code> に渡して得ます。出力は TEME 座標系の km と km/s で、そのまま ECI として扱います。</li>
   <li>伝播に失敗したとき（離心率が範囲外になる、衛星が落ちるなど）は <code>None</code> を返します。04 章のとおり、これは落下として扱います。</li>
 </ol>
-<p>テスト <code>tle_iss_altitude</code> では、ISS の TLE から求めた高度が 350〜450 km、傾斜角が 51.63° ± 0.2° になることを確かめています。</p>
+<p>テスト <code>sgp4_matches_vallado_reference</code> では、ISS・モルニヤ・落下直前の Starlink の 5 日以上先の位置が、Vallado の実装と 1 m 以内で一致することを確かめています。</p>
 <div class="note"><span class="tag">噴射すると SGP4 ではなくなる</span>
 <p>SGP4 は TLE に固有の理論なので、途中で速度を変えた軌道は表せません。噴射すると、その瞬間の状態を起点に Kepler（または数値積分）へ切り替わります。<code>Sim::set_propagator</code> で SGP4 に戻せるのは、TLE を持っていて、まだ一度も噴射していない（<code>dv_used == 0</code>）衛星だけです。</p>
 </div>

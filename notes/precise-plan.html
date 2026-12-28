@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>精密解析：積分と軌道制御の計画 — 軌道力学ノート</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+JP:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Zen+Kaku+Gothic+New:wght@700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script src="common.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js"></script>
+</head>
+<body>
+<div class="shell">
+<nav class="toc" id="toc"></nav>
+<main>
+<header class="chapter">
+  <p class="eyebrow">11 · Precise planning</p>
+  <h1>精密解析：積分と軌道制御の計画</h1>
+  <p class="lede">軌道をどう積分し、噴射をどう表し、「この高度にしたい」という目標からどうやって噴射量を求めるかを説明します。画面の使い方と、結果の読み方もここにまとめます。</p>
+  <div class="src"><code>precise/dop853.rs</code><code>precise/engine.rs</code><code>precise/solve.rs</code><code>precise/lambert.rs</code><code>precise/scenario.rs</code><code>precise/Plan.kt</code></div>
+</header>
+
+<h2 id="use">使い方</h2>
+<ol>
+  <li>タイトル画面の「精密解析」を開きます。最初は<strong>「例から始める」</strong>の 6 つから選び、値を書き換えるのが簡単です。</li>
+  <li><strong>初期軌道</strong>を、軌道要素・位置と速度・TLE のどれかで入れます。TLE は、同梱のカタログから名前で探せます。</li>
+  <li><strong>軌道制御</strong>を追加します。目標（高度や経度など）を入れるだけで、噴射量は自動で求まります。順番に実行されます。</li>
+  <li>「計算する」を押すと、結果の画面に移ります。計画は自動で保存されます。</li>
+</ol>
+<div class="tbl"><table>
+<thead><tr><th>制御</th><th>噴射する場所</th><th>自動で合わせるもの</th></tr></thead>
+<tbody>
+<tr><td>円軌道へ</td><td>2 回。今の軌道の端と、その反対側</td><td>反対側の高度、最後の平均高度</td></tr>
+<tr><td>遠地点を変える</td><td>近地点</td><td>次の遠地点の高度（と軌道傾斜角）</td></tr>
+<tr><td>近地点を変える・離脱</td><td>遠地点</td><td>次の近地点の高度（と軌道傾斜角）</td></tr>
+<tr><td>遠地点で円軌道にする</td><td>遠地点</td><td>平均高度（と軌道傾斜角）。静止軌道への投入に使う</td></tr>
+<tr><td>軌道傾斜角を変える</td><td>昇交点</td><td>軌道傾斜角。平均長半径は保つ</td></tr>
+<tr><td>平均高度を合わせ直す</td><td>指定した日</td><td>平均高度。複数並べると高度維持の計画になる</td></tr>
+<tr><td>静止衛星の経度を移す</td><td>2 回。開始時と、指定した日数の後</td><td>到着時の経度と、その 1 周後の経度（ドリフトの停止）</td></tr>
+<tr><td>ランデブー</td><td>2 回。探索で決める</td><td>到着時の相手との距離と相対速度を 0 にする</td></tr>
+<tr><td>噴射を直接指定</td><td>時刻、または近地点・遠地点・交点</td><td>なし。入力した値をそのまま使う</td></tr>
+</tbody></table></div>
+<h2 id="integrator">数値積分</h2>
+<p>積分には <strong>DOP853</strong>（Hairer らの 8 次のルンゲ＝クッタ法）を使います。1 歩ごとに誤差を見積もり、相対 10⁻¹³ に収まるように歩幅を変えます。歩の途中の値は、同じ計算から得られる 7 次の補間式で求めるので、イベントの時刻も積分と同じ程度の精度で決まります。</p>
+<p><strong>影の境目では、歩をちょうどそこで区切ります。</strong> 太陽輻射圧は影の縁で急に変わるので、またいで積分すると誤差が残ります。区切ることで、3 日後の誤差が 13.7 m から 0.07 mm になりました。</p>
+<p>「数値誤差も見積もる」を有効にすると、許容誤差を 10 倍厳しくしてもう一度計算し、終了時の位置の差を表示します。これは<strong>計算の誤差だけ</strong>です。モデルや入力の誤差は含みません。</p>
+
+<h2 id="burn">噴射の表し方</h2>
+<p>噴射の向きは、進行方向・軌道面に垂直（角運動量の向き）・外向きの 3 成分で表します（05 章の PNR と同じ）。使う推進剤は、ロケットの式で決まります。</p>
+<div class="eq">\[ \Delta m = m_0\left(1 - e^{-\Delta v/(I_{sp}\,g_0)}\right), \qquad t_\mathrm{burn} = \frac{\Delta m\, I_{sp}\, g_0}{F} \]</div>
+<p>推力 \(F\) を 0 にすると瞬間の噴射になります。0 より大きいと、質量が減っていくことも含めて噴射中の軌道を積分します。向きは、そのときどきの進行方向に合わせて回ります。噴射の中心が指定の時刻に来るように、半分だけ早く始めます。1 周の 10% を超える長い噴射には警告を出します。</p>
+
+<h2 id="solver">目標から噴射量を求める</h2>
+<p>未知数（噴射の成分）を \(\mathbf x\)、目標とのずれを \(\mathbf f(\mathbf x)\) として、ガウス＝ニュートン法で \(\mathbf f = 0\) を解きます。</p>
+<div class="eq">\[ \mathbf x \leftarrow \mathbf x - \alpha\, J^{+}\,\mathbf f(\mathbf x), \qquad J_{ij} = \frac{\partial f_i}{\partial x_j} \]</div>
+<ol>
+  <li><strong>最初の推定</strong>は、二体問題の公式（ホーマン遷移など）で求めます。</li>
+  <li>\(J\) は、各成分を ±0.01 m/s だけ変えた軌道を、<strong>すべての力を入れて</strong>計算し、差をとって求めます。</li>
+  <li>\(J^{+}\) は特異値分解による擬似逆行列です。目標より未知数が多いときは、変化が最も小さい解を選びます。</li>
+  <li>ずれが減らないときは、\(\alpha\) を半分にして試し直します。</li>
+</ol>
+<p>すべてのずれが許容値（距離 1 m、角度 10⁻⁵ 度、相対速度 1 mm/s）に入れば完了です。多くは 1〜3 回で終わります。30 回で収まらないか、それ以上近づけないときは「目標を満たす噴射が見つかりませんでした」と表示します。物理的に無理な目標であることがほとんどです。</p>
+<div class="note"><span class="tag">よくある無理な目標</span><p>軌道傾斜角は、噴射する点の緯度より小さくできません。遠地点が赤道から 0.054° ずれているときに、1 回の噴射で傾斜角を 0.05° にすることはできません。</p></div>
+
+<h2 id="rendezvous">ランデブーの探索</h2>
+<ol>
+  <li>出発時刻と飛行時間の格子を作り、それぞれで<strong>ランベルト問題</strong>（2 点と所要時間から軌道を求める）を解いて Δv を計算します。</li>
+  <li>Δv が谷になる出発時刻を、最大 12 個選びます。</li>
+  <li>地球の扁平（J2）でずれる分だけ狙いをずらし、出発時刻と飛行時間を細かく動かして Δv を最小にします。</li>
+  <li>安い順に最大 5 案を表示します。選んだ案を、すべての力を入れて解き直します。</li>
+</ol>
+<p>手順 3 は重要です。二体問題のままだと、例題の見積もりは 34 m/s でしたが、実際に必要な量は 48 m/s でした。扁平を入れると見積もりは 38.2 m/s、必要な量は 38.4 m/s になり、安い案も正しく選べるようになりました。</p>
+<div class="approx"><span class="tag">限界</span><p>探すのは、1 周未満で相手に届く 2 回の噴射だけです。何周もかけて位相を合わせる計画は、「円軌道へ」などで先に軌道を変え、位相が合う時刻を調べて組み立ててください。</p></div>
+
+<h2 id="read">結果の読み方</h2>
+<dl class="params">
+  <dt>瞬時の近地点・遠地点</dt><dd>その瞬間の位置と速度から決まる値（接触軌道要素）です。低軌道では、地球の扁平のために 1 周の間に 10 km ほど揺れます。</dd>
+  <dt>平均高度</dt><dd>扁平による揺れを取り除いた長半径から、赤道半径を引いた値です。軌道の大きさの変化を見るには、こちらが向いています。</dd>
+  <dt>高度</dt><dd>WGS84 の楕円体からの高さです。グラフと地表軌跡で使います。</dd>
+  <dt>できごと</dt><dd>近地点・遠地点・交点・影の出入り・最接近・地上局の可視です。符号の変わり目を補間式の上で探し、時刻を求めます。</dd>
+  <dt>大気圏突入</dt><dd>高度 80 km に達した時刻と場所です。大気の誤差のため、落下予報としての精度はありません。</dd>
+</dl>
+<p>結果は CSV と、国際標準の軌道ファイル <strong>CCSDS OEM</strong> で書き出せます。OEM は噴射ごとに区間を分けているので、GMAT・Orekit・STK などが噴射をまたいで補間することはありません（Orekit で読めることを確認しました）。</p>
+
+<h2 id="scenario">シナリオの形式</h2>
+<p>画面の入力は、1 つの JSON に変えてコアへ渡します。検証用のスクリプトも同じ入口を使うので、<strong>比較したのはアプリの計算そのもの</strong>です。PC からは次のように実行できます。</p>
+<pre><code>cd core
+cargo run --release --example precise_run &lt; scenario.json</code></pre>
+<pre><code>{
+  "epoch": "2026-12-26T00:00:00Z",
+  "duration": 86400,
+  "initial": {"type": "elements", "a": 6778, "e": 0.001, "i": 51.6, "raan": 40, "argp": 0, "nu": 0},
+  "force": {"degree": 70, "moon": true, "sun": true, "tides": true, "drag": true, "srp": true, "relativity": true},
+  "craft": {"mass": 1000, "area": 10, "cd": 2.2, "cr": 1.5, "thrust": 0, "isp": 300},
+  "maneuvers": [{"at": {"type": "periapsis"}, "dv": [50, 0, 0], "vary": [true, false, false]}],
+  "goals": [{"after": 0, "at": {"type": "apoapsis"}, "quantity": "radius_alt", "value": 600}]
+}</code></pre>
+<p><code>vary</code> が <code>true</code> の成分を、<code>goals</code> を満たすように調整します。<code>"relative": true</code> を付けると、<code>value</code> は噴射の直前からの変化量になります。使える量と条件は <code>scenario::Quantity</code> と <code>scenario::Trigger</code> にあります。</p>
+
+<h2 id="speed">計算時間</h2>
+<p>PC で測った値です。スマートフォンでは数倍かかります。計算中は、今の段階と経過時間を表示します。作業量が決まっている段階では、進み具合も % で出ます。目標に合う噴射を探す段階は、何回で終わるか前もって分からないので、修正の回数だけを出します。いつでも中止できます。</p>
+<div class="tbl"><table>
+<thead><tr><th>計算</th><th class="num">時間</th></tr></thead>
+<tbody>
+<tr><td>低軌道 1 日・20 次</td><td class="num">0.12 秒</td></tr>
+<tr><td>低軌道 1 日・70 次</td><td class="num">0.49 秒</td></tr>
+<tr><td>低軌道 7 日・70 次・誤差の見積もりあり</td><td class="num">6.8 秒</td></tr>
+<tr><td>低軌道 30 日・20 次</td><td class="num">3.0 秒</td></tr>
+<tr><td>静止軌道 365 日・20 次</td><td class="num">3.0 秒</td></tr>
+</tbody></table></div>
+<div class="pager" id="pager"></div>
+</main>
+</div>
+</body>
+</html>

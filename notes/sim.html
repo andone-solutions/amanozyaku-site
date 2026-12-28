@@ -26,7 +26,7 @@
   <dt>Sim</dt><dd>シミュレーション時刻 <code>t</code>（UNIX 秒）、衛星の一覧、次に払い出す ID、未処理のイベント。</dd>
   <dt>Sat</dt><dd>伝播方法 <code>prop</code>、元の TLE（あれば）、力のモデル <code>fm</code>、時刻順に並べた噴射ノード <code>nodes</code>、状態 <code>status</code>、最後に求めた状態 <code>last</code> とその時刻、累計 Δv <code>dv_used</code>。</dd>
   <dt>Node</dt><dd>噴射の時刻 <code>t</code> と、PNR 座標（順行・軌道面法線・外向き）で表した <code>dv</code> [km/s]。</dd>
-  <dt>Event</dt><dd><code>EV_NODE_DONE</code>（噴射完了）、<code>EV_CRASH</code>（地表に衝突）、<code>EV_REENTRY</code>（大気圏で燃え尽き）。発生位置を持つ。</dd>
+  <dt>Event</dt><dd><code>EV_NODE_DONE</code>（噴射完了）、<code>EV_CRASH</code>（地表に衝突）、<code>EV_REENTRY</code>（大気圏で燃え尽き）、<code>EV_THRUST_DONE</code>（電気推進が目標に到達）。発生位置を持つ。</dd>
 </dl>
 <p>状態 <code>status</code> は <code>ALIVE</code>・<code>CRASHED</code>・<code>REENTERED</code> のいずれかです。<code>ALIVE</code> 以外になった衛星は、それ以降は伝播しません。速度を 0 にして、落ちた場所に置いたままにします。</p>
 

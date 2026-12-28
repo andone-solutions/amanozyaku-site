@@ -17,8 +17,8 @@
 <header class="chapter">
   <p class="eyebrow">05 · Maneuvers &amp; Launch</p>
   <h1>マヌーバと打ち上げ</h1>
-  <p class="lede">軌道を変える手段は、瞬間的な噴射（Δv）だけです。この章では、噴射の向きを表す座標系、ワンタップで置ける 2 つの計画（ホーマン遷移と円化）、地上から軌道へ上がる打ち上げのモデルを説明します。</p>
-  <div class="src"><code>core/src/sim.rs (pnr_basis, plan_hohmann, plan_circularize)</code><code>core/src/launch.rs</code><code>app/…/ui/DesignPanels.kt (solveAz)</code></div>
+  <p class="lede">軌道を変える手段は、瞬間的な噴射（Δv）と、弱い力で押し続ける電気推進の 2 つです。この章では、噴射の向きを表す座標系、ワンタップで置ける 2 つの計画（ホーマン遷移と円化）、電気推進、地上から軌道へ上がる打ち上げのモデルを説明します。</p>
+  <div class="src"><code>core/src/sim.rs (pnr_basis, plan_hohmann, plan_circularize)</code><code>core/src/numeric.rs (Thrust)</code><code>core/src/launch.rs</code><code>app/…/ui/DesignPanels.kt (solveAz)</code></div>
 </header>
 
 <h2 id="pnr">噴射の向き：PNR 座標</h2>
@@ -86,6 +86,23 @@
   <li>その時刻の状態で、速度を水平・大きさ \(\sqrt{\mu/r}\) にする \(\Delta\mathbf v\) を求め、\(p\) 成分と \(r\) 成分のノードにします。</li>
 </ol>
 <p>遠地点・近地点では速度がもともと水平なので、実際には \(r\) 成分はほぼ 0 になり、順行（遠地点）か逆行（近地点）の噴射になります。テストでは、a = 12 000 km、e = 0.3 の軌道を遠地点で円化すると a = 15 600 ± 1 km、e &lt; 10⁻⁶ になることを確かめています。</p>
+
+<h2 id="electric">電気推進（連続低推力）</h2>
+<p>イオンエンジンのような電気推進は、推力がごく弱い代わりに燃費が良く、何日も押し続けて軌道を変えます。瞬間的な Δv では表せないので、数値積分の加速度に推力の項を足します（<code>numeric::Thrust</code>）。大きさ \(f\) は一定で、目標に達した時刻を二分法で求めて止めます。</p>
+<div class="eq">\[ \ddot{\mathbf r} = \mathbf a_\text{重力・摂動} + f\,\hat{\mathbf d},\qquad \hat{\mathbf d} = \begin{cases} \pm\hat{\mathbf p} & \text{高度を変える}\\ \pm\operatorname{sgn}(\cos u)\,\hat{\mathbf n} & \text{傾斜角を変える}\end{cases} \]</div>
+<p>\(u\) は昇交点から測った角度です。法線方向に同じ向きで押し続けると、前半で傾いた分を後半で打ち消してしまうので、半周ごとに向きを反転します。高度の目標は軌道長半径 \(a = R_\oplus + h\) で判定します。</p>
+<p>円軌道から始めた場合に必要な Δv は次のとおりです。画面の見積もり（<code>sim/Electric.kt</code>）はこの式を使います。</p>
+<div class="eq">\[ \Delta v_\text{高度} = \left|\sqrt{\frac{\mu}{a_0}} - \sqrt{\frac{\mu}{a_1}}\right|,\qquad \Delta v_\text{傾斜角} = \frac{\pi}{2}\,v\,\Delta i,\qquad t = \frac{\Delta v}{f},\qquad \frac{m_p}{m_0} = 1 - e^{-\Delta v/(g_0 I_\text{sp})} \]</div>
+<p>300 km から静止軌道の高さまでは 4.65 km/s で、ホーマン遷移の 3.89 km/s より多く必要です。それでも比推力が 3000 秒なら推進剤は機体の約 15% で済み、化学推進（320 秒）の約 71% より大幅に少なくなります。</p>
+<div class="tbl"><table>
+<thead><tr><th>エンジン</th><th class="num">加速 f</th><th class="num">比推力</th></tr></thead>
+<tbody>
+<tr><td>イオンエンジン</td><td class="num">0.2 mm/s²</td><td class="num">3000 s</td></tr>
+<tr><td>ホールスラスタ</td><td class="num">0.5 mm/s²</td><td class="num">1600 s</td></tr>
+<tr><td>未来の大電力</td><td class="num">5 mm/s²</td><td class="num">5000 s</td></tr>
+</tbody></table></div>
+<p>テスト <code>core/tests/electric.rs</code> では、300 km から静止軌道の高さまで上げて目標の ±1 km で止まること、使った Δv が上の式と 1% 以内で一致することを確かめています。</p>
+<div class="approx"><span class="tag">近似</span><p>推進剤が減って軽くなる分の加速の増加、地球の影で太陽電池が止まることは考えていません。傾斜角の式は、向きの反転を最適化しない単純な方法のものです。</p></div>
 
 <h2 id="launch">打ち上げのモデル</h2>
 <p>打ち上げは、推力や空気力を積分するロケットのシミュレーションではありません。<strong>見た目のための上昇経路</strong>と、<strong>軌道投入時の状態</strong>を、幾何的に決めています（<code>launch::plan</code>）。入力は、発射場の緯度 \(\varphi\)・経度 \(\lambda\)、方位角 Az（北から時計回り）、目標の近地点高度 \(h_p\)・遠地点高度 \(h_a\)、発射時刻 \(t_0\) です。</p>

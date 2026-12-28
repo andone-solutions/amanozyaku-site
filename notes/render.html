@@ -78,7 +78,7 @@
 <p>外部のツールと比べて測った誤差は、09 章にまとめています。</p>
 
 <h2 id="tests">検証：コアのテスト</h2>
-<p><code>cd core &amp;&amp; cargo test --release</code> で、次の 27 件のテストがすべて通ることを確認しています（2026-12-28）。</p>
+<p><code>cd core &amp;&amp; cargo test --release</code> で、54 件のテストがすべて通ることを確認しています（2026-12-28）。下の 27 件のほかに、電気推進の 6 件（<code>tests/electric.rs</code>）と、精密解析の 21 件（<code>tests/precise.rs</code>、<code>tests/precise_progress.rs</code> と <code>precise/</code> の中、内容は <a href="precise-validation.html">12 章</a>）があります。</p>
 <div class="tbl"><table>
 <thead><tr><th>テスト</th><th>確かめていること</th></tr></thead>
 <tbody>
